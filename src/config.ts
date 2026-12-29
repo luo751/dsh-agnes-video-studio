@@ -82,6 +82,7 @@ export function createDefaultSettings(overrides?: Partial<StudioSettings>): Stud
     pollIntervalMs: overrides?.pollIntervalMs ?? 4000,
     maxPollDurationMs: overrides?.maxPollDurationMs ?? 10 * 60 * 1000,
     maxRetries: overrides?.maxRetries ?? 3,
+    queueFullMaxRetries: overrides?.queueFullMaxRetries ?? 20,
     optimizerProvider: overrides?.optimizerProvider ?? '',
     optimizerModel: overrides?.optimizerModel ?? '',
     standalone: overrides?.standalone ?? false,
@@ -148,6 +149,10 @@ export class ConfigManager {
       typeof raw.maxRetries === 'number' && Number.isFinite(raw.maxRetries)
         ? Math.min(8, Math.max(0, Math.round(raw.maxRetries)))
         : base.maxRetries
+    const queueFullMaxRetries =
+      typeof raw.queueFullMaxRetries === 'number' && Number.isFinite(raw.queueFullMaxRetries)
+        ? Math.min(60, Math.max(1, Math.round(raw.queueFullMaxRetries)))
+        : base.queueFullMaxRetries
 
     const keys: KeyEntry[] = Array.isArray(raw.keys)
       ? raw.keys
@@ -186,6 +191,7 @@ export class ConfigManager {
       pollIntervalMs,
       maxPollDurationMs,
       maxRetries,
+      queueFullMaxRetries,
       optimizerProvider: typeof raw.optimizerProvider === 'string' ? raw.optimizerProvider.trim() : '',
       optimizerModel: typeof raw.optimizerModel === 'string' ? raw.optimizerModel.trim() : '',
       standalone: Boolean(raw.standalone),
@@ -240,6 +246,7 @@ export class ConfigManager {
     rpmIntervalMs?: number
     pollIntervalMs?: number
     maxRetries?: number
+    queueFullMaxRetries?: number
     optimizerProvider?: string
     optimizerModel?: string
   }): StudioSettings {
@@ -341,6 +348,7 @@ export class ConfigManager {
       pollIntervalMs: this.settings.pollIntervalMs,
       maxPollDurationMs: this.settings.maxPollDurationMs,
       maxRetries: this.settings.maxRetries,
+      queueFullMaxRetries: this.settings.queueFullMaxRetries,
       optimizerProvider: this.settings.optimizerProvider,
       optimizerModel: this.settings.optimizerModel,
       ffmpegAvailable,

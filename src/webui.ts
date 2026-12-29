@@ -257,6 +257,7 @@ export class AgnesWebUiServer {
           settings,
           tasks: this.store.listTasks(),
           images: this.store.listImages(),
+          imageJobs: this.queue.listImageJobs(),
           llm: llmModels,
           usage,
         })
@@ -293,6 +294,7 @@ export class AgnesWebUiServer {
           rpmIntervalMs: typeof body.rpmIntervalMs === 'number' ? body.rpmIntervalMs : undefined,
           pollIntervalMs: typeof body.pollIntervalMs === 'number' ? body.pollIntervalMs : undefined,
           maxRetries: typeof body.maxRetries === 'number' ? body.maxRetries : undefined,
+          queueFullMaxRetries: typeof body.queueFullMaxRetries === 'number' ? body.queueFullMaxRetries : undefined,
           optimizerProvider: typeof body.optimizerProvider === 'string' ? body.optimizerProvider : undefined,
           optimizerModel: typeof body.optimizerModel === 'string' ? body.optimizerModel : undefined,
         })
@@ -426,7 +428,30 @@ export class AgnesWebUiServer {
         return
       }
 
-      // 8. Agnes Image Generation (Text-to-Image & Image-to-Image Editing)
+      // 8. Agnes Image Generation (Async Progress Queue + Backward-Compatible Sync Endpoint)
+      if (method === 'POST' && relPath === '/api/image-jobs') {
+        const body = await readJsonBody<ImageGenerationInput>(req, 30 * 1024 * 1024)
+        const job = this.queue.enqueueImage(body)
+        sendJson(res, 201, { job })
+        return
+      }
+
+      const imgJobActionMatch = /^\/api\/image-jobs\/([^/]+)\/(cancel|retry)$/.exec(relPath)
+      if (method === 'POST' && imgJobActionMatch?.[1] && imgJobActionMatch[2]) {
+        const jobId = decodeURIComponent(imgJobActionMatch[1])
+        const action = imgJobActionMatch[2]
+        const job = action === 'cancel' ? this.queue.cancelImageJob(jobId) : this.queue.retryImageJob(jobId)
+        sendJson(res, 200, { job })
+        return
+      }
+
+      const imgJobDeleteMatch = /^\/api\/image-jobs\/([^/]+)$/.exec(relPath)
+      if (method === 'DELETE' && imgJobDeleteMatch?.[1]) {
+        this.queue.deleteImageJob(decodeURIComponent(imgJobDeleteMatch[1]))
+        sendJson(res, 200, { ok: true })
+        return
+      }
+
       if (method === 'POST' && relPath === '/api/images/generate') {
         const body = await readJsonBody<ImageGenerationInput>(req, 30 * 1024 * 1024)
         const images = await this.queue.generateFirstFrameImages(body)

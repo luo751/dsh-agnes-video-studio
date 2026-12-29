@@ -532,3 +532,129 @@ test('DshPromptOptimizer discovers DSH models, optimizes prompts via llm.stream,
     fs.rmSync(tmp, { recursive: true, force: true })
   }
 })
+
+test('AgnesJobQueue patiently retries "video queue is full" without cooling down the key', async () => {
+  const tmp = makeTempDir()
+  const config = new ConfigManager({
+    dataDir: path.join(tmp, 'data'),
+    initial: {
+      region: 'cn',
+      outputDir: path.join(tmp, 'out'),
+      rpmIntervalMs: 0,
+      pollIntervalMs: 30,
+      maxRetries: 1,
+      queueFullMaxRetries: 6,
+    },
+  })
+  const key = config.addKey('sk-valid-free-key', '单免费Key')
+  const store = new StudioStore(config.dataDir, () => config.getSettings().outputDir)
+  const fakeMp4 = Buffer.from('FAKE_MP4_QUEUE_FULL_RECOVERY')
+
+  let submitCalls = 0
+  const mockFetch: typeof fetch = async (input, init) => {
+    const url = String(input)
+    if (url.endsWith('/v1/videos') && init?.method === 'POST') {
+      submitCalls += 1
+      if (submitCalls <= 4) {
+        return new Response(
+          JSON.stringify({ error: { message: 'video queue is full, please retry later (request id: req123)' } }),
+          { status: 429, headers: { 'Content-Type': 'application/json' } },
+        )
+      }
+      return new Response(JSON.stringify({ video_id: 'vid_recovered', status: 'queued' }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      })
+    }
+    if (url.includes('/agnesapi?video_id=vid_recovered')) {
+      return new Response(
+        JSON.stringify({ status: 'succeeded', progress: 100, data: [{ url: 'https://cdn.example.com/ok.mp4' }] }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      )
+    }
+    if (url === 'https://cdn.example.com/ok.mp4') {
+      return new Response(fakeMp4, { status: 200, headers: { 'Content-Type': 'video/mp4' } })
+    }
+    return new Response('Not Found', { status: 404 })
+  }
+
+  const queue = new AgnesJobQueue(config, store, new AgnesClient(mockFetch), { queueFullBaseDelayMs: 20 })
+  try {
+    const task = queue.enqueueVideo({ mode: 'text', prompt: '队列满载恢复测试', seconds: 5 })
+    const deadline = Date.now() + 5000
+    while (Date.now() < deadline) {
+      const cur = store.getTask(task.id)
+      if (cur?.status === 'succeeded' || cur?.status === 'failed') break
+      await new Promise(r => setTimeout(r, 30))
+    }
+
+    const done = store.getTask(task.id)
+    assert.equal(done?.status, 'succeeded', `Expected succeeded, got ${done?.status}: ${done?.error}`)
+    assert.equal(submitCalls, 5)
+    const pubKey = config.toPublicSettings(false).keys.find(k => k.id === key.id)
+    assert.equal(pubKey?.inCooldown, false, 'Global queue full must not cool down the API key')
+  } finally {
+    queue.dispose()
+    fs.rmSync(tmp, { recursive: true, force: true })
+  }
+})
+
+test('Async /api/image-jobs tracks live progress ticks and saves generated image', async () => {
+  const tmp = makeTempDir()
+  const config = new ConfigManager({
+    dataDir: path.join(tmp, 'data'),
+    initial: { region: 'cn', outputDir: path.join(tmp, 'out') },
+  })
+  config.addKey('sk-img-progress-key', '生图Key')
+  const store = new StudioStore(config.dataDir, () => config.getSettings().outputDir)
+
+  const tinyPngB64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
+  const mockFetch: typeof fetch = async input => {
+    if (String(input).endsWith('/v1/images/generations')) {
+      await new Promise(r => setTimeout(r, 140))
+      return new Response(JSON.stringify({ data: [{ b64_json: tinyPngB64 }] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      })
+    }
+    return new Response('Not Found', { status: 404 })
+  }
+
+  const queue = new AgnesJobQueue(config, store, new AgnesClient(mockFetch), { imageProgressTickMs: 40 })
+  const seenProgress: number[] = []
+  queue.subscribe(ev => {
+    if (ev.type === 'imageJob:updated' && ev.data && typeof ev.data === 'object') {
+      seenProgress.push((ev.data as { progress: number }).progress)
+    }
+  })
+  const webUi = new AgnesWebUiServer({ config, store, client: new AgnesClient(mockFetch), queue, isFfmpegAvailable: () => false })
+  const baseUrl = await webUi.start(0)
+
+  try {
+    const createRes = await fetch(`${baseUrl}api/image-jobs`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mode: 'text', prompt: '进度条测试画面', size: '2K', aspectRatio: '16:9', count: 1 }),
+    })
+    assert.equal(createRes.status, 201)
+    const { job } = (await createRes.json()) as { job: { id: string; status: string } }
+    assert.ok(job.id)
+
+    const deadline = Date.now() + 4000
+    while (Date.now() < deadline) {
+      const cur = queue.getImageJob(job.id)
+      if (cur?.status === 'succeeded' || cur?.status === 'failed') break
+      await new Promise(r => setTimeout(r, 30))
+    }
+
+    const done = queue.getImageJob(job.id)
+    assert.equal(done?.status, 'succeeded', `Expected succeeded, got ${done?.status}: ${done?.error}`)
+    assert.equal(done?.progress, 100)
+    assert.equal(done?.imageIds.length, 1)
+    assert.ok(seenProgress.some(p => p > 20 && p < 92), `Expected intermediate progress ticks, got ${JSON.stringify(seenProgress)}`)
+  } finally {
+    queue.dispose()
+    await webUi.stop()
+    fs.rmSync(tmp, { recursive: true, force: true })
+  }
+})

@@ -5,6 +5,7 @@ import type { StudioStore } from './store.js'
 import type {
   ImageAsset,
   ImageGenerationInput,
+  ImageJob,
   KeyEntry,
   SsePayload,
   VideoGenerationInput,
@@ -34,22 +35,33 @@ function sleep(ms: number, signal?: AbortSignal): Promise<void> {
   })
 }
 
+export interface AgnesJobQueueOptions {
+  queueFullBaseDelayMs?: number
+  imageProgressTickMs?: number
+}
+
 export class AgnesJobQueue {
   private readonly config: ConfigManager
   private readonly store: StudioStore
   private readonly client: AgnesClient
+  private readonly queueFullBaseDelayMs: number
+  private readonly imageProgressTickMs: number
   private readonly listeners = new Set<(event: SsePayload) => void>()
   private readonly controllers = new Map<string, AbortController>()
+  private readonly imageJobs = new Map<string, ImageJob>()
+  private readonly imageControllers = new Map<string, AbortController>()
 
   private processingQueue = false
   private lastSubmitAt = 0
   private roundRobinCursor = 0
   private disposed = false
 
-  constructor(config: ConfigManager, store: StudioStore, client?: AgnesClient) {
+  constructor(config: ConfigManager, store: StudioStore, client?: AgnesClient, options?: AgnesJobQueueOptions) {
     this.config = config
     this.store = store
     this.client = client ?? new AgnesClient()
+    this.queueFullBaseDelayMs = options?.queueFullBaseDelayMs ?? 8000
+    this.imageProgressTickMs = options?.imageProgressTickMs ?? 1200
   }
 
   subscribe(listener: (event: SsePayload) => void): () => void {
@@ -79,6 +91,14 @@ export class AgnesJobQueue {
       }
     }
     this.controllers.clear()
+    for (const ctrl of this.imageControllers.values()) {
+      try {
+        ctrl.abort()
+      } catch {
+        // ignore
+      }
+    }
+    this.imageControllers.clear()
     this.listeners.clear()
   }
 
@@ -252,6 +272,7 @@ export class AgnesJobQueue {
     const controller = new AbortController()
     this.controllers.set(task.id, controller)
     const maxRetries = this.config.getSettings().maxRetries
+    const queueFullMaxRetries = this.config.getSettings().queueFullMaxRetries
     const baseUrl = this.config.getEffectiveBaseUrl()
 
     try {
@@ -273,6 +294,7 @@ export class AgnesJobQueue {
       )
 
       let attempt = 0
+      let queueFullAttempts = 0
       const triedKeysInRound = new Set<string>()
 
       while (!this.disposed && !controller.signal.aborted) {
@@ -288,8 +310,11 @@ export class AgnesJobQueue {
         const keyEntry = picked.key
         this.updateTask(task, {
           status: 'submitting',
-          progress: 5,
-          stageText: `正在提交至 Agnes（${keyEntry.label}）`,
+          progress: Math.max(task.progress, 5),
+          stageText:
+            queueFullAttempts > 0
+              ? `Agnes 免费队列抢位重试中（第 ${queueFullAttempts}/${queueFullMaxRetries} 次）…`
+              : `正在提交至 Agnes（${keyEntry.label}）`,
           keyIdUsed: keyEntry.id,
         })
 
@@ -312,6 +337,25 @@ export class AgnesJobQueue {
 
           const apiErr = err instanceof AgnesApiError ? err : null
           const errMsg = err instanceof Error ? err.message : String(err)
+
+          if (apiErr?.isQueueFull) {
+            queueFullAttempts += 1
+            if (queueFullAttempts > queueFullMaxRetries) {
+              throw new Error(
+                `Agnes 免费视频通道当前持续满载（已自动抢位重试 ${queueFullMaxRetries} 次仍未空出队列）。可点击「重试」继续排队，或尝试缩短时长（4–5s）/ 错峰生成。原始信息：${errMsg}`,
+              )
+            }
+            const step = Math.max(50, Math.round(this.queueFullBaseDelayMs * 0.5))
+            const waitMs = Math.min(30_000, this.queueFullBaseDelayMs + (queueFullAttempts - 1) * step)
+            this.updateTask(task, {
+              retryCount: queueFullAttempts,
+              progress: Math.min(11, 5 + Math.floor(queueFullAttempts / 3)),
+              stageText: `Agnes 免费队列已满，耐心抢位中（第 ${queueFullAttempts}/${queueFullMaxRetries} 次，${Math.max(1, Math.ceil(waitMs / 1000))}s 后重试）`,
+            })
+            await sleep(waitMs, controller.signal)
+            triedKeysInRound.clear()
+            continue
+          }
 
           if (apiErr?.isRateLimit) {
             const backoffMs = Math.min(180_000, 30_000 * 2 ** Math.min(attempt, 3))
@@ -466,6 +510,273 @@ export class AgnesJobQueue {
       })
     } finally {
       this.controllers.delete(task.id)
+    }
+  }
+
+  listImageJobs(): ImageJob[] {
+    return [...this.imageJobs.values()].sort((a, b) => b.createdAt - a.createdAt)
+  }
+
+  getImageJob(id: string): ImageJob | undefined {
+    return this.imageJobs.get(id)
+  }
+
+  private updateImageJob(job: ImageJob, patch: Partial<ImageJob>): ImageJob {
+    Object.assign(job, patch, { updatedAt: Date.now() })
+    this.imageJobs.set(job.id, job)
+    this.emit({ type: 'imageJob:updated', data: job })
+    return job
+  }
+
+  enqueueImage(input: ImageGenerationInput): ImageJob {
+    const settings = this.config.getSettings()
+    const merged: ImageGenerationInput = {
+      ...input,
+      model: input.model?.trim() || settings.defaultImageModel,
+      size: input.size?.trim() || '2K',
+      count: Math.min(4, Math.max(1, Math.round(input.count ?? 1))),
+    }
+    const validated = validateAndBuildImagePayload(merged)
+    const now = Date.now()
+    const job: ImageJob = {
+      id: randomUUID(),
+      createdAt: now,
+      updatedAt: now,
+      status: 'queued',
+      progress: 8,
+      stageText: '已加入生图队列，准备提交…',
+      mode: validated.mode,
+      prompt: validated.cleanPrompt,
+      model: validated.payload.model,
+      size: validated.payload.size,
+      aspectRatio: validated.aspectRatio,
+      count: validated.payload.n,
+      referenceImages: merged.referenceImages?.filter(Boolean),
+      imageIds: [],
+      retryCount: 0,
+    }
+    this.imageJobs.set(job.id, job)
+    if (this.imageJobs.size > 50) {
+      const oldest = [...this.imageJobs.values()]
+        .filter(j => j.status === 'succeeded' || j.status === 'failed' || j.status === 'canceled')
+        .sort((a, b) => a.createdAt - b.createdAt)[0]
+      if (oldest) this.imageJobs.delete(oldest.id)
+    }
+    this.emit({ type: 'imageJob:updated', data: job })
+    void this.runImageJob(job)
+    return job
+  }
+
+  cancelImageJob(id: string): ImageJob {
+    const job = this.imageJobs.get(id)
+    if (!job) throw new Error('生图任务不存在')
+    const ctrl = this.imageControllers.get(id)
+    if (ctrl) {
+      ctrl.abort()
+      this.imageControllers.delete(id)
+    }
+    if (job.status === 'queued' || job.status === 'generating' || job.status === 'saving') {
+      this.updateImageJob(job, { status: 'canceled', stageText: '已手动取消' })
+    }
+    return job
+  }
+
+  retryImageJob(id: string): ImageJob {
+    const job = this.imageJobs.get(id)
+    if (!job) throw new Error('生图任务不存在')
+    if (job.status === 'queued' || job.status === 'generating' || job.status === 'saving') {
+      return job
+    }
+    this.updateImageJob(job, {
+      status: 'queued',
+      progress: 8,
+      stageText: '重新排队生图中…',
+      error: undefined,
+      retryCount: 0,
+    })
+    void this.runImageJob(job)
+    return job
+  }
+
+  deleteImageJob(id: string): boolean {
+    const existed = this.imageJobs.delete(id)
+    if (existed) {
+      this.emit({ type: 'imageJob:deleted', data: { id } })
+    }
+    return existed
+  }
+
+  private async runImageJob(job: ImageJob): Promise<void> {
+    const controller = new AbortController()
+    this.imageControllers.set(job.id, controller)
+    const baseUrl = this.config.getEffectiveBaseUrl()
+    const queueFullMaxRetries = this.config.getSettings().queueFullMaxRetries
+
+    const startedAt = Date.now()
+    let ticker: ReturnType<typeof setInterval> | null = null
+    const stopTicker = () => {
+      if (ticker) {
+        clearInterval(ticker)
+        ticker = null
+      }
+    }
+
+    try {
+      const merged: ImageGenerationInput = {
+        mode: job.mode,
+        prompt: job.prompt,
+        model: job.model,
+        size: job.size,
+        aspectRatio: job.aspectRatio,
+        count: job.count,
+        referenceImages: job.referenceImages,
+      }
+
+      const triedKeys = new Set<string>()
+      let queueFullAttempts = 0
+      let items: Awaited<ReturnType<AgnesClient['generateImages']>> | null = null
+      let usedKey: KeyEntry | null = null
+
+      while (!this.disposed && !controller.signal.aborted) {
+        const picked = this.pickNextKey(triedKeys)
+        if (!picked.key) {
+          const waitSec = Math.ceil(picked.waitMs / 1000)
+          this.updateImageJob(job, { stageText: `所有 Key 冷却中，${waitSec}s 后继续生图…` })
+          await sleep(picked.waitMs, controller.signal)
+          triedKeys.clear()
+          continue
+        }
+
+        const keyEntry = picked.key
+        this.updateImageJob(job, {
+          status: 'generating',
+          progress: Math.max(job.progress, 20),
+          stageText: `Agnes 云端生图中（${keyEntry.label}）…`,
+          keyIdUsed: keyEntry.id,
+        })
+
+        stopTicker()
+        ticker = setInterval(() => {
+          if (controller.signal.aborted || job.status !== 'generating') return
+          const elapsedSec = Math.max(1, Math.round((Date.now() - startedAt) / 1000))
+          const nextProg = Math.min(86, job.progress + (job.progress < 60 ? 6 : 3))
+          this.updateImageJob(job, {
+            progress: nextProg,
+            stageText: `Agnes 云端生图中（已耗时 ${elapsedSec}s）…`,
+          })
+        }, this.imageProgressTickMs)
+        ticker.unref?.()
+
+        try {
+          items = await this.client.generateImages(
+            baseUrl,
+            keyEntry.key,
+            merged,
+            ref => this.store.resolveMediaForApi(ref),
+            controller.signal,
+          )
+          stopTicker()
+          usedKey = keyEntry
+          this.config.markKeySuccess(keyEntry.id)
+          break
+        } catch (err) {
+          stopTicker()
+          if (controller.signal.aborted) return
+          const apiErr = err instanceof AgnesApiError ? err : null
+          const errMsg = err instanceof Error ? err.message : String(err)
+
+          if (apiErr?.isQueueFull) {
+            queueFullAttempts += 1
+            if (queueFullAttempts > queueFullMaxRetries) {
+              throw new Error(`Agnes 生图队列持续繁忙（已自动重试 ${queueFullMaxRetries} 次）：${errMsg}`)
+            }
+            const waitMs = Math.min(20_000, this.queueFullBaseDelayMs)
+            this.updateImageJob(job, {
+              retryCount: queueFullAttempts,
+              stageText: `Agnes 生图队列已满，自动重试（第 ${queueFullAttempts}/${queueFullMaxRetries} 次，${Math.max(1, Math.ceil(waitMs / 1000))}s 后）`,
+            })
+            await sleep(waitMs, controller.signal)
+            triedKeys.clear()
+            continue
+          }
+
+          if (apiErr?.isRateLimit || apiErr?.isAuthError) {
+            this.config.markKeyCooldown(
+              keyEntry.id,
+              apiErr.isAuthError ? 5 * 60_000 : 30_000,
+              `${apiErr.statusCode}: ${errMsg}`,
+            )
+            triedKeys.add(keyEntry.id)
+            if (triedKeys.size < this.config.getActiveKeys().length) {
+              this.updateImageJob(job, { stageText: `${keyEntry.label} 受限，切换下一个 Key 重试…` })
+              continue
+            }
+          }
+          throw err
+        }
+      }
+
+      if (controller.signal.aborted || !usedKey) return
+
+      this.updateImageJob(job, {
+        status: 'saving',
+        progress: 92,
+        stageText: '生图完成，正在下载落盘到本地…',
+      })
+
+      const savedIds: string[] = []
+      for (const item of items ?? []) {
+        let buf: Buffer
+        let ext = '.png'
+        if (item.b64Json) {
+          buf = Buffer.from(item.b64Json, 'base64')
+        } else if (item.url) {
+          buf = await this.client.downloadBuffer(item.url, baseUrl, usedKey.key, controller.signal)
+          if (/\.jpe?g(\?|$)/i.test(item.url)) ext = '.jpg'
+          else if (/\.webp(\?|$)/i.test(item.url)) ext = '.webp'
+        } else {
+          continue
+        }
+
+        const file = this.store.saveFrameBuffer(buf, ext, job.mode === 'edit' ? 'edit' : 'img')
+        const asset: ImageAsset = {
+          id: randomUUID(),
+          createdAt: Date.now(),
+          mode: job.mode,
+          prompt: job.prompt,
+          model: job.model,
+          size: job.size,
+          aspectRatio: job.aspectRatio,
+          referenceImages: job.referenceImages,
+          localFilePath: file.fullPath,
+          localFileName: file.fileName,
+          fileSizeBytes: file.size,
+          keyIdUsed: usedKey.id,
+        }
+        this.store.addImage(asset)
+        this.emit({ type: 'image:created', data: asset })
+        savedIds.push(asset.id)
+      }
+
+      this.updateImageJob(job, {
+        status: 'succeeded',
+        progress: 100,
+        stageText: `已生成 ${savedIds.length} 张图片并存入画廊`,
+        imageIds: savedIds,
+        error: undefined,
+      })
+    } catch (err) {
+      stopTicker()
+      if (controller.signal.aborted) return
+      const errMsg = err instanceof Error ? err.message : String(err)
+      this.updateImageJob(job, {
+        status: 'failed',
+        stageText: '生图失败',
+        error: errMsg,
+      })
+    } finally {
+      stopTicker()
+      this.imageControllers.delete(job.id)
     }
   }
 

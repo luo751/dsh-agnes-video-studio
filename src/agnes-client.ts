@@ -56,22 +56,29 @@ export function validateAndBuildImagePayload(
   return { payload, mode, cleanPrompt, aspectRatio }
 }
 
+const QUEUE_FULL_RE =
+  /(queue\s+is\s+full|system\s*busy|server\s*busy|overloaded|capacity|too\s+many\s+tasks|please\s+retry\s+later|try\s+again\s+later|队列已满|繁忙)/i
+
 export class AgnesApiError extends Error {
   readonly statusCode: number
   readonly retryable: boolean
   readonly isRateLimit: boolean
+  readonly isQueueFull: boolean
   readonly isAuthError: boolean
 
   constructor(
     message: string,
-    opts: { statusCode: number; retryable?: boolean; isRateLimit?: boolean; isAuthError?: boolean },
+    opts: { statusCode: number; retryable?: boolean; isRateLimit?: boolean; isQueueFull?: boolean; isAuthError?: boolean },
   ) {
     super(message)
     this.name = 'AgnesApiError'
     this.statusCode = opts.statusCode
-    this.isRateLimit = Boolean(opts.isRateLimit ?? opts.statusCode === 429)
+    this.isQueueFull = Boolean(opts.isQueueFull ?? QUEUE_FULL_RE.test(message))
+    this.isRateLimit = Boolean(opts.isRateLimit ?? (opts.statusCode === 429 && !this.isQueueFull))
     this.isAuthError = Boolean(opts.isAuthError ?? (opts.statusCode === 401 || opts.statusCode === 403))
-    this.retryable = Boolean(opts.retryable ?? (opts.statusCode === 429 || opts.statusCode >= 500))
+    this.retryable = Boolean(
+      opts.retryable ?? (this.isQueueFull || opts.statusCode === 429 || opts.statusCode >= 500),
+    )
   }
 }
 

@@ -95,6 +95,7 @@ export interface StudioSettings {
   pollIntervalMs: number
   maxPollDurationMs: number
   maxRetries: number
+  queueFullMaxRetries: number
   optimizerProvider: string
   optimizerModel: string
   standalone: boolean
@@ -116,6 +117,7 @@ export interface PublicStudioSettings {
   pollIntervalMs: number
   maxPollDurationMs: number
   maxRetries: number
+  queueFullMaxRetries: number
   optimizerProvider: string
   optimizerModel: string
   ffmpegAvailable: boolean
@@ -194,6 +196,28 @@ export interface ImageAsset {
   favorite?: boolean
 }
 
+export type ImageJobStatus = 'queued' | 'generating' | 'saving' | 'succeeded' | 'failed' | 'canceled'
+
+export interface ImageJob {
+  id: string
+  createdAt: number
+  updatedAt: number
+  status: ImageJobStatus
+  progress: number
+  stageText: string
+  mode: ImageGenerationMode
+  prompt: string
+  model: string
+  size: string
+  aspectRatio?: ImageAspectRatio
+  count: number
+  referenceImages?: string[]
+  keyIdUsed?: string
+  imageIds: string[]
+  error?: string
+  retryCount: number
+}
+
 export interface PersistedHistory {
   version: number
   tasks: VideoTask[]
@@ -208,6 +232,8 @@ export interface SsePayload {
     | 'image:created'
     | 'image:updated'
     | 'image:deleted'
+    | 'imageJob:updated'
+    | 'imageJob:deleted'
     | 'usage:updated'
     | 'settings:updated'
     | 'ping'

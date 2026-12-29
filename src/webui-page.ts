@@ -558,7 +558,7 @@ export function renderWebUiHtml(): string {
     <section class="content-col">
       <div id="activeQueueBlock" class="hidden">
         <div class="section-head" style="margin-bottom:8px;">
-          <h2>⏳ 进行中视频队列 (<span id="activeQueueCount">0</span>)</h2>
+          <h2>⏳ 进行中队列 (<span id="activeQueueCount">0</span>)</h2>
         </div>
         <div class="queue-list" id="activeQueueList"></div>
       </div>
@@ -645,6 +645,11 @@ export function renderWebUiHtml(): string {
       </div>
     </div>
 
+    <div class="field">
+      <label>队列满载自动抢位重试次数 <span class="hint">应对免费通道 video queue is full</span></label>
+      <input type="number" id="setQueueFullRetries" min="1" max="60" value="20" />
+    </div>
+
     <button class="btn primary" id="saveSettingsBtn" type="button" style="padding:9px;">保存设置</button>
   </div>
 
@@ -718,6 +723,7 @@ export function renderWebUiHtml(): string {
     settings: null,
     tasks: [],
     images: [],
+    imageJobs: [],
     llm: { available: false, defaultModel: null, models: [] },
     usage: { totalCalls: 0, totalInputTokens: 0, totalOutputTokens: 0, totalTokens: 0, byModel: [], recent: [] },
     mode: 'text',
@@ -1220,7 +1226,7 @@ export function renderWebUiHtml(): string {
     }
   });
 
-  // Submit Agnes image generation (text-to-image / image-to-image)
+  // Submit Agnes image generation via async progress queue
   $('submitImageBtn').addEventListener('click', async function () {
     var prompt = $('imagePrompt').value.trim();
     if (!prompt) { showToast('请先输入生图提示词'); return; }
@@ -1232,9 +1238,8 @@ export function renderWebUiHtml(): string {
     var model = sel === '__custom__' ? $('imageModelCustom').value.trim() : sel;
     var btn = $('submitImageBtn');
     btn.disabled = true;
-    btn.textContent = '生图中…';
     try {
-      var res = await apiFetch('/api/images/generate', {
+      var res = await apiFetch('/api/image-jobs', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
@@ -1247,19 +1252,16 @@ export function renderWebUiHtml(): string {
           referenceImages: state.imgMode === 'edit' ? state.imgEditRefs.map(function (x) { return x.path; }) : undefined
         })
       });
-      (res.images || []).forEach(function (img) {
-        if (!state.images.some(function (x) { return x.id === img.id; })) {
-          state.images.unshift(img);
-        }
-      });
+      if (res.job) {
+        upsertImageJobLocal(res.job);
+        renderActiveQueue();
+      }
       switchGallery('image');
-      renderImages();
-      showToast('图片生成完成，已保存至本地并显示在右侧画廊');
+      showToast('已加入生图队列，可在上方查看实时进度');
     } catch (e) {
       showToast(e.message);
     } finally {
       btn.disabled = false;
-      btn.textContent = '🎨 免费生成图片';
     }
   });
 
@@ -1522,24 +1524,83 @@ export function renderWebUiHtml(): string {
     else state.tasks.unshift(task);
   }
 
-  function renderTasks() {
-    var activeStatuses = { queued: 1, submitting: 1, polling: 1, downloading: 1 };
-    var active = state.tasks.filter(function (t) { return activeStatuses[t.status]; });
-    $('activeQueueBlock').classList.toggle('hidden', active.length === 0);
-    $('activeQueueCount').textContent = String(active.length);
+  function upsertImageJobLocal(job) {
+    var idx = state.imageJobs.findIndex(function (x) { return x.id === job.id; });
+    var prevStatus = idx >= 0 ? state.imageJobs[idx].status : null;
+    if (idx >= 0) state.imageJobs[idx] = job;
+    else state.imageJobs.unshift(job);
+    if (prevStatus && prevStatus !== 'succeeded' && job.status === 'succeeded') {
+      showToast('图片生成完成，已存入图片画廊！');
+    }
+  }
+
+  function renderActiveQueue() {
+    var activeVideoStatuses = { queued: 1, submitting: 1, polling: 1, downloading: 1 };
+    var activeImgStatuses = { queued: 1, generating: 1, saving: 1 };
+    var activeVideos = state.tasks.filter(function (t) { return activeVideoStatuses[t.status]; });
+    var visibleImgJobs = state.imageJobs.filter(function (j) { return activeImgStatuses[j.status] || j.status === 'failed'; });
+
+    var totalCount = activeVideos.length + visibleImgJobs.length;
+    $('activeQueueBlock').classList.toggle('hidden', totalCount === 0);
+    $('activeQueueCount').textContent = String(totalCount);
 
     var qList = $('activeQueueList');
     qList.innerHTML = '';
-    active.forEach(function (t) {
+
+    visibleImgJobs.forEach(function (j) {
+      var isFailed = j.status === 'failed';
       var card = document.createElement('div');
       card.className = 'queue-card';
       card.innerHTML =
         '<div class="queue-top">' +
+          '<span class="pill" style="flex-shrink:0;">🖼 生图</span>' +
           '<div class="queue-prompt"></div>' +
-          '<button class="btn sm danger" type="button">取消</button>' +
+          '<div class="q-btns" style="display:flex;gap:4px;flex-shrink:0;"></div>' +
+        '</div>' +
+        '<div class="progress-track"><div class="progress-fill" style="width:' + (isFailed ? 100 : (j.progress || 10)) + '%;' + (isFailed ? 'background:var(--danger);' : '') + '"></div></div>' +
+        (j.error ? '<div class="media-err"></div>' : '') +
+        '<div class="queue-meta"><span class="stage"></span><span>' + j.model + ' · ' + j.size + (j.aspectRatio ? (' · ' + j.aspectRatio) : '') + ' · ' + (j.progress || 0) + '%</span></div>';
+      card.querySelector('.queue-prompt').textContent = j.prompt;
+      card.querySelector('.stage').textContent = j.stageText || j.status;
+      if (j.error) card.querySelector('.media-err').textContent = j.error;
+      var btns = card.querySelector('.q-btns');
+      if (isFailed) {
+        var rb = document.createElement('button');
+        rb.type = 'button'; rb.className = 'btn sm primary'; rb.textContent = '重试';
+        rb.addEventListener('click', async function () {
+          try { await apiFetch('/api/image-jobs/' + encodeURIComponent(j.id) + '/retry', { method: 'POST' }); }
+          catch (e) { showToast(e.message); }
+        });
+        var db = document.createElement('button');
+        db.type = 'button'; db.className = 'btn sm danger'; db.textContent = '移除';
+        db.addEventListener('click', async function () {
+          try { await apiFetch('/api/image-jobs/' + encodeURIComponent(j.id), { method: 'DELETE' }); }
+          catch (e) { showToast(e.message); }
+        });
+        btns.appendChild(rb); btns.appendChild(db);
+      } else {
+        var cb = document.createElement('button');
+        cb.type = 'button'; cb.className = 'btn sm danger'; cb.textContent = '取消';
+        cb.addEventListener('click', async function () {
+          try { await apiFetch('/api/image-jobs/' + encodeURIComponent(j.id) + '/cancel', { method: 'POST' }); }
+          catch (e) { showToast(e.message); }
+        });
+        btns.appendChild(cb);
+      }
+      qList.appendChild(card);
+    });
+
+    activeVideos.forEach(function (t) {
+      var card = document.createElement('div');
+      card.className = 'queue-card';
+      card.innerHTML =
+        '<div class="queue-top">' +
+          '<span class="pill" style="flex-shrink:0;">🎬 视频</span>' +
+          '<div class="queue-prompt"></div>' +
+          '<button class="btn sm danger" type="button" style="flex-shrink:0;">取消</button>' +
         '</div>' +
         '<div class="progress-track"><div class="progress-fill" style="width:' + (t.progress || 5) + '%"></div></div>' +
-        '<div class="queue-meta"><span class="stage"></span><span>' + t.model + ' · ' + t.seconds + 's · ' + t.aspectRatio + '</span></div>';
+        '<div class="queue-meta"><span class="stage"></span><span>' + t.model + ' · ' + t.seconds + 's · ' + t.aspectRatio + ' · ' + (t.progress || 0) + '%</span></div>';
       card.querySelector('.queue-prompt').textContent = t.prompt;
       card.querySelector('.stage').textContent = t.stageText || t.status;
       card.querySelector('button').addEventListener('click', async function () {
@@ -1548,6 +1609,11 @@ export function renderWebUiHtml(): string {
       });
       qList.appendChild(card);
     });
+  }
+
+  function renderTasks() {
+    renderActiveQueue();
+    var activeStatuses = { queued: 1, submitting: 1, polling: 1, downloading: 1 };
 
     var filter = $('statusFilter').value;
     var keyword = $('searchInput').value.trim().toLowerCase();
@@ -1762,6 +1828,7 @@ export function renderWebUiHtml(): string {
     $('setOutputDir').value = s.outputDir || '';
     $('setRpmSec').value = String(Math.round((s.rpmIntervalMs || 6000) / 1000));
     $('setPollSec').value = String(Math.round((s.pollIntervalMs || 4000) / 1000));
+    $('setQueueFullRetries').value = String(s.queueFullMaxRetries || 20);
     $('envKeyHint').textContent = s.hasEnvKeyFallback
       ? '✓ 已检测到环境变量 AGNES_API_KEY（Key 池为空时自动兜底）'
       : '提示：可在 platform.agnes-ai.cn 免费申请 API Key';
@@ -1849,6 +1916,7 @@ export function renderWebUiHtml(): string {
           outputDir: $('setOutputDir').value.trim(),
           rpmIntervalMs: Math.max(0, Number($('setRpmSec').value) || 0) * 1000,
           pollIntervalMs: Math.max(1, Number($('setPollSec').value) || 4) * 1000,
+          queueFullMaxRetries: Math.min(60, Math.max(1, Number($('setQueueFullRetries').value) || 20)),
           optimizerProvider: chosen.provider || '',
           optimizerModel: chosen.model || ''
         })
@@ -1886,6 +1954,16 @@ export function renderWebUiHtml(): string {
         renderImages();
       } catch {}
     });
+    es.addEventListener('imageJob:updated', function (ev) {
+      try { upsertImageJobLocal(JSON.parse(ev.data)); renderActiveQueue(); } catch {}
+    });
+    es.addEventListener('imageJob:deleted', function (ev) {
+      try {
+        var d = JSON.parse(ev.data);
+        state.imageJobs = state.imageJobs.filter(function (x) { return x.id !== d.id; });
+        renderActiveQueue();
+      } catch {}
+    });
     es.addEventListener('usage:updated', function (ev) {
       try { state.usage = JSON.parse(ev.data); renderUsage(); } catch {}
     });
@@ -1900,6 +1978,7 @@ export function renderWebUiHtml(): string {
       state.settings = data.settings;
       state.tasks = data.tasks || [];
       state.images = data.images || [];
+      state.imageJobs = data.imageJobs || [];
       state.llm = data.llm || { available: false, defaultModel: null, models: [] };
       state.usage = data.usage || state.usage;
       renderSettings();
