@@ -10,11 +10,14 @@ import {
   apply,
   assertPathInsideRoots,
   ConfigManager,
+  DshPromptOptimizer,
   maskApiKey,
   stripInvisibleChars,
   StudioStore,
+  validateAndBuildImagePayload,
   validateAndBuildVideoPayload,
 } from '../src/index.js'
+import { renderWebUiHtml } from '../src/webui-page.js'
 
 function makeTempDir(prefix = 'dsh-agnes-test-'): string {
   return fs.mkdtempSync(path.join(os.tmpdir(), prefix))
@@ -226,11 +229,14 @@ test('AgnesWebUiServer serves UI, masks keys, handles uploads, and streams 206 P
 
   const baseUrl = await webUi.start(0)
   try {
-    // 1. HTML page renders 0-token badge
+    // 1. HTML page renders 0-token badge & valid inline JS
     const htmlRes = await fetch(baseUrl)
     assert.equal(htmlRes.status, 200)
     const html = await htmlRes.text()
-    assert.ok(html.includes('0 Token 纯面板'))
+    assert.ok(html.includes('对话 0 Token'))
+    const scriptMatch = /<script>([\s\S]*)<\/script>/.exec(renderWebUiHtml())
+    assert.ok(scriptMatch?.[1], 'Inline script must exist')
+    assert.doesNotThrow(() => new Function(scriptMatch[1]!))
 
     // 2. Add key & verify masking in /api/state
     const addRes = await fetch(`${baseUrl}api/keys`, {
@@ -344,6 +350,185 @@ test('Cordis apply() mounts only webServer prefix and registers zero LLM tools o
     for (const fn of mockCtx._cleanups) fn()
     assert.equal(disposed, true)
   } finally {
+    fs.rmSync(tmp, { recursive: true, force: true })
+  }
+})
+
+test('validateAndBuildImagePayload supports Agnes text-to-image, image-to-image, aspect_ratio & 5-image limit', () => {
+  const txt = validateAndBuildImagePayload({
+    mode: 'text',
+    prompt: '  \u200B清晨古镇小桥  ',
+    model: 'agnes-image-2.5-flash',
+    size: '2K',
+    aspectRatio: '16:9',
+    count: 2,
+  })
+  assert.equal(txt.mode, 'text')
+  assert.equal(txt.payload.prompt, '清晨古镇小桥')
+  assert.equal(txt.payload.size, '2K')
+  assert.equal(txt.payload.aspect_ratio, '16:9')
+  assert.equal(txt.payload.n, 2)
+  assert.equal(txt.payload.image, undefined)
+
+  const edit = validateAndBuildImagePayload({
+    mode: 'edit',
+    prompt: '改成黄昏暖光',
+    referenceImages: ['https://example.com/a.png'],
+  })
+  assert.equal(edit.mode, 'edit')
+  assert.deepEqual(edit.payload.image, ['https://example.com/a.png'])
+
+  assert.throws(
+    () => validateAndBuildImagePayload({ mode: 'edit', prompt: 'test', referenceImages: [] }),
+    /至少需要上传 1 张/,
+  )
+  assert.throws(
+    () =>
+      validateAndBuildImagePayload({
+        mode: 'edit',
+        prompt: 'test',
+        referenceImages: ['1', '2', '3', '4', '5', '6'],
+      }),
+    /最多支持 5 张/,
+  )
+})
+
+test('AgnesJobQueue image generation fails over on 429 and saves local PNG', async () => {
+  const tmp = makeTempDir()
+  const config = new ConfigManager({
+    dataDir: path.join(tmp, 'data'),
+    initial: { region: 'cn', outputDir: path.join(tmp, 'out') },
+  })
+  const k1 = config.addKey('sk-img-429-key', 'Img Key 1')
+  const k2 = config.addKey('sk-img-ok-key', 'Img Key 2')
+  const store = new StudioStore(config.dataDir, () => config.getSettings().outputDir)
+
+  const tinyPngB64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
+  const mockFetch: typeof fetch = async (input, init) => {
+    const url = String(input)
+    const auth = (init?.headers as Record<string, string> | undefined)?.Authorization ?? ''
+    if (url.endsWith('/v1/images/generations')) {
+      if (auth.includes(k1.key)) {
+        return new Response(JSON.stringify({ error: { message: 'Too many requests' } }), { status: 429 })
+      }
+      const body = JSON.parse(String(init?.body ?? '{}')) as { aspect_ratio?: string; size?: string }
+      assert.equal(body.aspect_ratio, '9:16')
+      assert.equal(body.size, '2K')
+      return new Response(JSON.stringify({ data: [{ b64_json: tinyPngB64 }] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      })
+    }
+    return new Response('Not Found', { status: 404 })
+  }
+
+  const queue = new AgnesJobQueue(config, store, new AgnesClient(mockFetch))
+  try {
+    const imgs = await queue.generateFirstFrameImages({
+      mode: 'text',
+      prompt: '雨夜霓虹街景',
+      size: '2K',
+      aspectRatio: '9:16',
+    })
+    assert.equal(imgs.length, 1)
+    assert.equal(imgs[0]?.keyIdUsed, k2.id)
+    assert.equal(imgs[0]?.aspectRatio, '9:16')
+    assert.ok(imgs[0]?.localFilePath && fs.existsSync(imgs[0].localFilePath))
+  } finally {
+    queue.dispose()
+    fs.rmSync(tmp, { recursive: true, force: true })
+  }
+})
+
+test('DshPromptOptimizer discovers DSH models, optimizes prompts via llm.stream, and tracks token usage', async () => {
+  const tmp = makeTempDir()
+  const config = new ConfigManager({
+    dataDir: path.join(tmp, 'data'),
+    initial: { outputDir: path.join(tmp, 'out') },
+  })
+  const store = new StudioStore(config.dataDir, () => config.getSettings().outputDir)
+  const client = new AgnesClient()
+  const queue = new AgnesJobQueue(config, store, client)
+
+  const mockHostCtx = {
+    get(key: string) {
+      if (key === 'agentDefaultModel') {
+        return { currentSelection: () => ({ provider: 'deepseek', model: 'deepseek-chat' }) }
+      }
+      if (key === 'llm') {
+        return {
+          listProviders: () => ['deepseek', 'zhipu'],
+          listModels: (pid?: string) => {
+            if (pid === 'deepseek') return ['deepseek-chat', 'deepseek-reasoner']
+            if (pid === 'zhipu') return [{ id: 'glm-4.5-air', label: 'GLM 4.5 Air' }]
+            return []
+          },
+          async *stream(opts: { provider: string; model: string }) {
+            assert.equal(opts.provider, 'zhipu')
+            assert.equal(opts.model, 'glm-4.5-air')
+            yield { type: 'text-delta', text: '电影级广角镜头，' }
+            yield { type: 'text-delta', text: '雨夜霓虹水洼中的纸船缓慢前行。' }
+            yield { type: 'finish', usage: { inputTokens: 142, outputTokens: 38 } }
+          },
+        }
+      }
+      return undefined
+    },
+  }
+
+  const optimizer = new DshPromptOptimizer(mockHostCtx as never)
+  const webUi = new AgnesWebUiServer({ config, store, client, queue, optimizer, isFfmpegAvailable: () => false })
+  const baseUrl = await webUi.start(0)
+
+  try {
+    // 1. Discover connected DSH models
+    const modelsRes = await fetch(`${baseUrl}api/llm/models`)
+    assert.equal(modelsRes.status, 200)
+    const modelsJson = (await modelsRes.json()) as {
+      available: boolean
+      defaultModel: { provider: string; model: string }
+      models: Array<{ provider: string; model: string }>
+    }
+    assert.equal(modelsJson.available, true)
+    assert.equal(modelsJson.defaultModel.model, 'deepseek-chat')
+    assert.ok(modelsJson.models.some(m => m.provider === 'zhipu' && m.model === 'glm-4.5-air'))
+
+    // 2. Optimize prompt with chosen DSH model and check exact token accounting
+    const optRes = await fetch(`${baseUrl}api/llm/optimize`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        target: 'video',
+        prompt: '雨夜纸船',
+        style: 'zh-cinematic',
+        provider: 'zhipu',
+        model: 'glm-4.5-air',
+      }),
+    })
+    assert.equal(optRes.status, 200)
+    const optJson = (await optRes.json()) as {
+      optimizedPrompt: string
+      lastUsage: { inputTokens: number; outputTokens: number; totalTokens: number; estimated: boolean }
+      usage: { totalCalls: number; totalTokens: number; byModel: Array<{ model: string; totalTokens: number }> }
+    }
+    assert.equal(optJson.optimizedPrompt, '电影级广角镜头，雨夜霓虹水洼中的纸船缓慢前行。')
+    assert.equal(optJson.lastUsage.inputTokens, 142)
+    assert.equal(optJson.lastUsage.outputTokens, 38)
+    assert.equal(optJson.lastUsage.totalTokens, 180)
+    assert.equal(optJson.lastUsage.estimated, false)
+    assert.equal(optJson.usage.totalCalls, 1)
+    assert.equal(optJson.usage.totalTokens, 180)
+    assert.equal(optJson.usage.byModel[0]?.model, 'glm-4.5-air')
+
+    // 3. Reset usage ledger
+    const resetRes = await fetch(`${baseUrl}api/llm/usage`, { method: 'DELETE' })
+    assert.equal(resetRes.status, 200)
+    const resetJson = (await resetRes.json()) as { usage: { totalCalls: number; totalTokens: number } }
+    assert.equal(resetJson.usage.totalCalls, 0)
+    assert.equal(resetJson.usage.totalTokens, 0)
+  } finally {
+    queue.dispose()
+    await webUi.stop()
     fs.rmSync(tmp, { recursive: true, force: true })
   }
 })

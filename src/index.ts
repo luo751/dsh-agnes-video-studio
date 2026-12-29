@@ -2,6 +2,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Context } from '@deepseek-ai/cordis'
 import { AgnesClient } from './agnes-client.js'
 import { ConfigManager } from './config.js'
+import { DshPromptOptimizer } from './dsh-llm.js'
 import { AgnesJobQueue } from './queue.js'
 import { probeFfmpegAvailable, StudioStore } from './store.js'
 import type { StudioSettings } from './types.js'
@@ -9,7 +10,12 @@ import { AgnesWebUiServer } from './webui.js'
 
 export const name = 'dsh-agnes-video-studio'
 
-export { AgnesApiError, AgnesClient, validateAndBuildVideoPayload } from './agnes-client.js'
+export {
+  AgnesApiError,
+  AgnesClient,
+  validateAndBuildImagePayload,
+  validateAndBuildVideoPayload,
+} from './agnes-client.js'
 export {
   AGNES_REGION_URLS,
   ConfigManager,
@@ -21,6 +27,7 @@ export {
   resolveBaseUrl,
   stripInvisibleChars,
 } from './config.js'
+export { discoverDshModels, DshPromptOptimizer, estimateTokens, readDefaultDshModel } from './dsh-llm.js'
 export { AgnesJobQueue } from './queue.js'
 export { assertPathInsideRoots, getMimeType, isPathInside, probeFfmpegAvailable, StudioStore } from './store.js'
 export { AgnesWebUiServer } from './webui.js'
@@ -31,11 +38,13 @@ export interface StudioRuntime {
   store: StudioStore
   client: AgnesClient
   queue: AgnesJobQueue
+  optimizer: DshPromptOptimizer
   webUi: AgnesWebUiServer
   dispose: () => Promise<void>
 }
 
 export function createStudioRuntime(options?: {
+  ctx?: Context | null
   dataDir?: string
   initialConfig?: Partial<StudioSettings>
   fetchImpl?: typeof fetch
@@ -44,6 +53,7 @@ export function createStudioRuntime(options?: {
   const store = new StudioStore(config.dataDir, () => config.getSettings().outputDir)
   const client = new AgnesClient(options?.fetchImpl)
   const queue = new AgnesJobQueue(config, store, client)
+  const optimizer = new DshPromptOptimizer(options?.ctx ?? null)
 
   let ffmpegAvailable = false
   void probeFfmpegAvailable().then(ok => {
@@ -55,6 +65,7 @@ export function createStudioRuntime(options?: {
     store,
     client,
     queue,
+    optimizer,
     isFfmpegAvailable: () => ffmpegAvailable,
   })
 
@@ -65,8 +76,10 @@ export function createStudioRuntime(options?: {
     store,
     client,
     queue,
+    optimizer,
     webUi,
     dispose: async () => {
+      optimizer.setContext(null)
       queue.dispose()
       await webUi.stop()
     },
@@ -97,7 +110,7 @@ interface DshConnectionLike {
  *   embedded into the plugin's own Settings tab via `src/client.js`.
  */
 export async function apply(ctx: Context, rawConfig?: Partial<StudioSettings>): Promise<void> {
-  const runtime = createStudioRuntime({ initialConfig: rawConfig })
+  const runtime = createStudioRuntime({ ctx, initialConfig: rawConfig })
 
   try {
     ;(ctx as unknown as { inject: (deps: string[], cb: (subCtx: Context) => void) => void }).inject(

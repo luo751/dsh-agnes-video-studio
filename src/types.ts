@@ -36,6 +36,52 @@ export interface MaskedKeyEntry {
   failCount: number
 }
 
+export interface DshModelOption {
+  provider: string
+  model: string
+  label?: string
+}
+
+export interface PromptOptimizeInput {
+  target: 'video' | 'image'
+  prompt: string
+  mode?: string
+  aspectRatio?: string
+  seconds?: number
+  style?: 'zh-cinematic' | 'en-pro' | 'refine'
+  provider?: string
+  model?: string
+}
+
+export interface LlmUsageRecord {
+  id: string
+  timestamp: number
+  target: 'video' | 'image'
+  provider: string
+  model: string
+  inputTokens: number
+  outputTokens: number
+  totalTokens: number
+  estimated: boolean
+  promptPreview: string
+}
+
+export interface LlmUsageSummary {
+  totalCalls: number
+  totalInputTokens: number
+  totalOutputTokens: number
+  totalTokens: number
+  byModel: Array<{
+    provider: string
+    model: string
+    calls: number
+    inputTokens: number
+    outputTokens: number
+    totalTokens: number
+  }>
+  recent: LlmUsageRecord[]
+}
+
 export interface StudioSettings {
   region: AgnesRegion
   customBaseUrl: string
@@ -49,6 +95,8 @@ export interface StudioSettings {
   pollIntervalMs: number
   maxPollDurationMs: number
   maxRetries: number
+  optimizerProvider: string
+  optimizerModel: string
   standalone: boolean
   standalonePort: number
 }
@@ -68,6 +116,8 @@ export interface PublicStudioSettings {
   pollIntervalMs: number
   maxPollDurationMs: number
   maxRetries: number
+  optimizerProvider: string
+  optimizerModel: string
   ffmpegAvailable: boolean
 }
 
@@ -85,11 +135,18 @@ export interface VideoGenerationInput {
   referenceAudios?: string[]
 }
 
+export type ImageAspectRatio = '1:1' | '16:9' | '9:16' | '4:3' | '3:4' | '3:2' | '2:3' | '21:9'
+
+export type ImageGenerationMode = 'text' | 'edit'
+
 export interface ImageGenerationInput {
+  mode?: ImageGenerationMode
   prompt: string
   model?: string
   size?: string
+  aspectRatio?: ImageAspectRatio
   count?: number
+  referenceImages?: string[]
 }
 
 export interface VideoTask {
@@ -124,22 +181,35 @@ export interface VideoTask {
 export interface ImageAsset {
   id: string
   createdAt: number
+  mode?: ImageGenerationMode
   prompt: string
   model: string
   size: string
+  aspectRatio?: ImageAspectRatio
+  referenceImages?: string[]
   localFilePath: string
   localFileName: string
   fileSizeBytes: number
   keyIdUsed?: string
+  favorite?: boolean
 }
 
 export interface PersistedHistory {
   version: number
   tasks: VideoTask[]
   images: ImageAsset[]
+  llmUsage?: LlmUsageRecord[]
 }
 
 export interface SsePayload {
-  type: 'task:updated' | 'task:deleted' | 'image:created' | 'image:deleted' | 'settings:updated' | 'ping'
+  type:
+    | 'task:updated'
+    | 'task:deleted'
+    | 'image:created'
+    | 'image:updated'
+    | 'image:deleted'
+    | 'usage:updated'
+    | 'settings:updated'
+    | 'ping'
   data?: unknown
 }

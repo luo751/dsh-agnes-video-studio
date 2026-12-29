@@ -1,7 +1,7 @@
 {
   "name": "dsh-agnes-video-studio",
-  "version": "0.1.0",
-  "description": "Strictly 0-token embedded Agnes AI free video generation workbench for DeepSeek Harness (DSH 0.1.x–0.4.0+): visual generation form, free first-frame image helper, RPM queue & multi-key failover pool, async polling, host streaming MP4 download, and built-in gallery with last-frame continuation.",
+  "version": "0.2.0",
+  "description": "Embedded Agnes AI free video & image generation workbench for DeepSeek Harness (DSH 0.1.x–0.4.0+): zero chat-context overhead, text/keyframe/reference video, text-to-image & image-to-image editing, optional DSH connected-model prompt optimization with token usage ledger, RPM queue & multi-key failover, host streaming download, and built-in dual gallery.",
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import { AgnesApiError, AgnesClient, validateAndBuildVideoPayload } from './agnes-client.js'
+import { AgnesApiError, AgnesClient, validateAndBuildImagePayload, validateAndBuildVideoPayload } from './agnes-client.js'
 import type { ConfigManager } from './config.js'
 import type { StudioStore } from './store.js'
 import type {
@@ -472,47 +472,79 @@ export class AgnesJobQueue {
   async generateFirstFrameImages(input: ImageGenerationInput): Promise<ImageAsset[]> {
     const settings = this.config.getSettings()
     const baseUrl = this.config.getEffectiveBaseUrl()
-    const picked = this.pickNextKey()
-    const keyEntry = picked.key ?? this.config.getActiveKeys()[0]
-    if (!keyEntry) {
-      throw new Error('请先在设置中配置至少一个 Agnes API Key')
+    const merged: ImageGenerationInput = {
+      ...input,
+      model: input.model?.trim() || settings.defaultImageModel,
+      size: input.size?.trim() || '2K',
+    }
+    const validated = validateAndBuildImagePayload(merged)
+
+    const triedKeys = new Set<string>()
+    let items: Awaited<ReturnType<AgnesClient['generateImages']>> | null = null
+    let usedKey: KeyEntry | null = null
+
+    while (true) {
+      const picked = this.pickNextKey(triedKeys)
+      const keyEntry = picked.key
+      if (!keyEntry) {
+        throw new Error(`所有 Key 均处于冷却状态，请约 ${Math.ceil(picked.waitMs / 1000)} 秒后再试`)
+      }
+      try {
+        items = await this.client.generateImages(
+          baseUrl,
+          keyEntry.key,
+          merged,
+          ref => this.store.resolveMediaForApi(ref),
+        )
+        usedKey = keyEntry
+        this.config.markKeySuccess(keyEntry.id)
+        break
+      } catch (err) {
+        const apiErr = err instanceof AgnesApiError ? err : null
+        const errMsg = err instanceof Error ? err.message : String(err)
+        if (apiErr?.isRateLimit || apiErr?.isAuthError) {
+          this.config.markKeyCooldown(
+            keyEntry.id,
+            apiErr.isAuthError ? 5 * 60_000 : 30_000,
+            `${apiErr.statusCode}: ${errMsg}`,
+          )
+          triedKeys.add(keyEntry.id)
+          if (triedKeys.size < this.config.getActiveKeys().length) {
+            continue
+          }
+        }
+        throw err
+      }
     }
 
-    const model = input.model?.trim() || settings.defaultImageModel
-    const size = input.size?.trim() || '1024x576'
-    const items = await this.client.generateImages(baseUrl, keyEntry.key, {
-      prompt: input.prompt,
-      model,
-      size,
-      count: input.count ?? 1,
-    })
-    this.config.markKeySuccess(keyEntry.id)
-
     const saved: ImageAsset[] = []
-    for (const item of items) {
+    for (const item of items ?? []) {
       let buf: Buffer
       let ext = '.png'
       if (item.b64Json) {
         buf = Buffer.from(item.b64Json, 'base64')
       } else if (item.url) {
-        buf = await this.client.downloadBuffer(item.url, baseUrl, keyEntry.key)
+        buf = await this.client.downloadBuffer(item.url, baseUrl, usedKey.key)
         if (/\.jpe?g(\?|$)/i.test(item.url)) ext = '.jpg'
         else if (/\.webp(\?|$)/i.test(item.url)) ext = '.webp'
       } else {
         continue
       }
 
-      const file = this.store.saveFrameBuffer(buf, ext, 'firstframe')
+      const file = this.store.saveFrameBuffer(buf, ext, validated.mode === 'edit' ? 'edit' : 'img')
       const asset: ImageAsset = {
         id: randomUUID(),
         createdAt: Date.now(),
-        prompt: input.prompt.trim(),
-        model,
-        size,
+        mode: validated.mode,
+        prompt: validated.cleanPrompt,
+        model: validated.payload.model,
+        size: validated.payload.size,
+        aspectRatio: validated.aspectRatio,
+        referenceImages: merged.referenceImages?.filter(Boolean),
         localFilePath: file.fullPath,
         localFileName: file.fileName,
         fileSizeBytes: file.size,
-        keyIdUsed: keyEntry.id,
+        keyIdUsed: usedKey.id,
       }
       this.store.addImage(asset)
       this.emit({ type: 'image:created', data: asset })

@@ -5,9 +5,10 @@ import type { AddressInfo, Socket } from 'node:net'
 import path from 'node:path'
 import type { AgnesClient } from './agnes-client.js'
 import type { ConfigManager } from './config.js'
+import { DshPromptOptimizer } from './dsh-llm.js'
 import type { AgnesJobQueue } from './queue.js'
 import { getMimeType, type StudioStore } from './store.js'
-import type { ImageGenerationInput, SsePayload, VideoGenerationInput } from './types.js'
+import type { ImageGenerationInput, PromptOptimizeInput, SsePayload, VideoGenerationInput } from './types.js'
 import { renderWebUiHtml } from './webui-page.js'
 
 function sendJson(res: ServerResponse, statusCode: number, data: unknown): void {
@@ -109,6 +110,7 @@ export class AgnesWebUiServer {
   private readonly store: StudioStore
   private readonly client: AgnesClient
   private readonly queue: AgnesJobQueue
+  private readonly optimizer: DshPromptOptimizer
   private readonly isFfmpegAvailable: () => boolean
 
   private server: Server | null = null
@@ -122,12 +124,14 @@ export class AgnesWebUiServer {
     store: StudioStore
     client: AgnesClient
     queue: AgnesJobQueue
+    optimizer?: DshPromptOptimizer
     isFfmpegAvailable: () => boolean
   }) {
     this.config = deps.config
     this.store = deps.store
     this.client = deps.client
     this.queue = deps.queue
+    this.optimizer = deps.optimizer ?? new DshPromptOptimizer(null)
     this.isFfmpegAvailable = deps.isFfmpegAvailable
 
     this.unsubscribeQueue = this.queue.subscribe(ev => this.broadcastSse(ev))
@@ -240,10 +244,21 @@ export class AgnesWebUiServer {
 
       // 2. Full state snapshot
       if (method === 'GET' && relPath === '/api/state') {
+        const usage = this.store.getLlmUsageSummary()
+        const settings = this.config.toPublicSettings(this.isFfmpegAvailable())
+        const extraRoutes = [
+          ...(settings.optimizerProvider && settings.optimizerModel
+            ? [{ provider: settings.optimizerProvider, model: settings.optimizerModel }]
+            : []),
+          ...usage.byModel.map(m => ({ provider: m.provider, model: m.model })),
+        ]
+        const llmModels = await this.optimizer.listModels(extraRoutes)
         sendJson(res, 200, {
-          settings: this.config.toPublicSettings(this.isFfmpegAvailable()),
+          settings,
           tasks: this.store.listTasks(),
           images: this.store.listImages(),
+          llm: llmModels,
+          usage,
         })
         return
       }
@@ -278,6 +293,8 @@ export class AgnesWebUiServer {
           rpmIntervalMs: typeof body.rpmIntervalMs === 'number' ? body.rpmIntervalMs : undefined,
           pollIntervalMs: typeof body.pollIntervalMs === 'number' ? body.pollIntervalMs : undefined,
           maxRetries: typeof body.maxRetries === 'number' ? body.maxRetries : undefined,
+          optimizerProvider: typeof body.optimizerProvider === 'string' ? body.optimizerProvider : undefined,
+          optimizerModel: typeof body.optimizerModel === 'string' ? body.optimizerModel : undefined,
         })
         const pub = this.config.toPublicSettings(this.isFfmpegAvailable())
         this.broadcastSse({ type: 'settings:updated', data: pub })
@@ -409,12 +426,39 @@ export class AgnesWebUiServer {
         return
       }
 
-      // 8. Free First-Frame Image Generation
+      // 8. Agnes Image Generation (Text-to-Image & Image-to-Image Editing)
       if (method === 'POST' && relPath === '/api/images/generate') {
-        const body = await readJsonBody<ImageGenerationInput>(req)
+        const body = await readJsonBody<ImageGenerationInput>(req, 30 * 1024 * 1024)
         const images = await this.queue.generateFirstFrameImages(body)
         sendJson(res, 200, { images })
         return
+      }
+
+      const imgActionMatch = /^\/api\/images\/([^/]+)\/(favorite|open-folder)$/.exec(relPath)
+      if (method === 'POST' && imgActionMatch?.[1] && imgActionMatch[2]) {
+        const imgId = decodeURIComponent(imgActionMatch[1])
+        const action = imgActionMatch[2]
+        if (action === 'favorite') {
+          const image = this.store.toggleImageFavorite(imgId)
+          if (!image) {
+            sendJson(res, 404, { error: '图片不存在' })
+            return
+          }
+          this.broadcastSse({ type: 'image:updated', data: image })
+          sendJson(res, 200, { image })
+          return
+        }
+        if (action === 'open-folder') {
+          const image = this.store.getImage(imgId)
+          if (!image?.localFilePath) {
+            sendJson(res, 404, { error: '图片文件不存在' })
+            return
+          }
+          const safe = this.store.resolveSafeLocalFile(image.localFilePath)
+          openFileInExplorer(safe)
+          sendJson(res, 200, { ok: true })
+          return
+        }
       }
 
       const imgDeleteMatch = /^\/api\/images\/([^/]+)$/.exec(relPath)
@@ -428,6 +472,50 @@ export class AgnesWebUiServer {
         }
         this.broadcastSse({ type: 'image:deleted', data: { id: imgId } })
         sendJson(res, 200, { ok: true })
+        return
+      }
+
+      // 8.5. DSH Connected Model Prompt Optimization & Token Usage Ledger
+      if (method === 'GET' && relPath === '/api/llm/models') {
+        const settings = this.config.getSettings()
+        const usage = this.store.getLlmUsageSummary()
+        const extra = [
+          ...(settings.optimizerProvider && settings.optimizerModel
+            ? [{ provider: settings.optimizerProvider, model: settings.optimizerModel }]
+            : []),
+          ...usage.byModel.map(m => ({ provider: m.provider, model: m.model })),
+        ]
+        const llm = await this.optimizer.listModels(extra)
+        sendJson(res, 200, llm)
+        return
+      }
+
+      if (method === 'POST' && relPath === '/api/llm/optimize') {
+        const body = await readJsonBody<PromptOptimizeInput>(req)
+        const settings = this.config.getSettings()
+        const result = await this.optimizer.optimizePrompt(body, {
+          provider: settings.optimizerProvider,
+          model: settings.optimizerModel,
+        })
+        const summary = this.store.recordLlmUsage(result.usage)
+        this.broadcastSse({ type: 'usage:updated', data: summary })
+        sendJson(res, 200, {
+          optimizedPrompt: result.optimizedPrompt,
+          lastUsage: result.usage,
+          usage: summary,
+        })
+        return
+      }
+
+      if (method === 'GET' && relPath === '/api/llm/usage') {
+        sendJson(res, 200, { usage: this.store.getLlmUsageSummary() })
+        return
+      }
+
+      if (method === 'DELETE' && relPath === '/api/llm/usage') {
+        const summary = this.store.resetLlmUsage()
+        this.broadcastSse({ type: 'usage:updated', data: summary })
+        sendJson(res, 200, { usage: summary })
         return
       }
 

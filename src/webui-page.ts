@@ -4,7 +4,7 @@ export function renderWebUiHtml(): string {
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>Agnes 免费视频生成台</title>
+<title>Agnes 免费视频与生图工作台</title>
 <style>
   :root {
     --bg-base: var(--dsw-alias-bg-base, #ffffff);
@@ -60,7 +60,8 @@ export function renderWebUiHtml(): string {
     border-bottom: 1px solid var(--border);
     background: var(--bg-base);
     flex-shrink: 0;
-    gap: 12px;
+    gap: 10px;
+    flex-wrap: wrap;
   }
   .brand { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
   .brand h1 { font-size: 15px; font-weight: 600; letter-spacing: -0.01em; }
@@ -71,17 +72,17 @@ export function renderWebUiHtml(): string {
   }
   .pill.zero { background: rgba(22, 163, 74, 0.12); color: var(--success); border-color: rgba(22, 163, 74, 0.25); }
   .pill.warn { background: rgba(217, 119, 6, 0.12); color: var(--warn); border-color: rgba(217, 119, 6, 0.25); }
-  .top-actions { display: flex; align-items: center; gap: 8px; }
+  .top-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
   .btn {
     display: inline-flex; align-items: center; justify-content: center; gap: 5px;
-    padding: 6px 12px; border-radius: var(--radius-sm);
+    padding: 6px 11px; border-radius: var(--radius-sm);
     border: 1px solid var(--border); background: var(--bg-card); color: var(--text-1);
     font-size: 12px; font-weight: 500; transition: all 0.15s ease;
   }
   .btn:hover { background: var(--bg-elev); border-color: var(--border-strong); }
   .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
   .btn.primary:hover { filter: brightness(1.08); }
-  .btn.primary:disabled { opacity: 0.55; cursor: not-allowed; }
+  .btn:disabled { opacity: 0.55; cursor: not-allowed; }
   .btn.danger { color: var(--danger); }
   .btn.sm { padding: 4px 8px; font-size: 11px; }
 
@@ -90,10 +91,10 @@ export function renderWebUiHtml(): string {
     flex: 1;
     min-height: 0;
     display: grid;
-    grid-template-columns: 370px 1fr;
+    grid-template-columns: 385px 1fr;
     overflow: hidden;
   }
-  @media (max-width: 860px) {
+  @media (max-width: 880px) {
     body { height: auto; overflow: auto; }
     .workspace { grid-template-columns: 1fr; overflow: visible; }
   }
@@ -119,6 +120,7 @@ export function renderWebUiHtml(): string {
   .tab-btn.active { background: var(--bg-base); color: var(--text-1); box-shadow: 0 1px 2px rgba(0,0,0,0.08); }
 
   .mode-bar { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+  .mode-bar.two { grid-template-columns: repeat(2, 1fr); }
   .mode-btn {
     padding: 7px 6px; border-radius: var(--radius-sm); font-size: 12px;
     border: 1px solid var(--border); background: var(--bg-base); color: var(--text-2);
@@ -127,15 +129,24 @@ export function renderWebUiHtml(): string {
   .mode-btn.active { border-color: var(--accent); background: var(--accent-soft); color: var(--accent); font-weight: 600; }
 
   .field { display: flex; flex-direction: column; gap: 5px; }
-  .field label { font-size: 12px; font-weight: 500; color: var(--text-2); display: flex; justify-content: space-between; align-items: center; }
+  .field label { font-size: 12px; font-weight: 500; color: var(--text-2); display: flex; justify-content: space-between; align-items: center; gap: 6px; }
   .field .hint { font-size: 11px; color: var(--text-3); font-weight: 400; }
   textarea, input[type="text"], input[type="password"], input[type="number"], select {
-    width: 100%; padding: 8px 10px; border-radius: var(--radius-sm);
+    width: 100%; padding: 7px 10px; border-radius: var(--radius-sm);
     border: 1px solid var(--border); background: var(--bg-base); color: var(--text-1);
     outline: none; transition: border-color 0.15s;
   }
   textarea:focus, input:focus, select:focus { border-color: var(--accent); }
-  textarea { resize: vertical; min-height: 86px; }
+  textarea { resize: vertical; min-height: 82px; }
+
+  .opt-bar {
+    display: flex; flex-direction: column; gap: 6px;
+    padding: 8px; border-radius: var(--radius-sm);
+    background: var(--bg-base); border: 1px solid var(--border);
+  }
+  .opt-row { display: flex; align-items: center; gap: 5px; }
+  .opt-row select { padding: 4px 6px; font-size: 11px; }
+  .opt-meta { font-size: 11px; color: var(--text-3); display: flex; justify-content: space-between; gap: 6px; }
 
   .chips { display: flex; flex-wrap: wrap; gap: 5px; }
   .chip {
@@ -145,6 +156,7 @@ export function renderWebUiHtml(): string {
   .chip:hover { border-color: var(--accent); color: var(--accent); }
 
   .ratio-row { display: grid; grid-template-columns: repeat(5, 1fr); gap: 5px; }
+  .ratio-row.four { grid-template-columns: repeat(4, 1fr); }
   .ratio-btn {
     padding: 5px 4px; border-radius: 6px; font-size: 11px;
     border: 1px solid var(--border); background: var(--bg-base); color: var(--text-2);
@@ -160,7 +172,7 @@ export function renderWebUiHtml(): string {
     position: relative; transition: border-color 0.15s;
   }
   .upload-box:hover { border-color: var(--accent); }
-  .upload-box img { width: 100%; max-height: 110px; object-fit: cover; border-radius: 5px; display: block; margin-bottom: 6px; }
+  .upload-box img { width: 100%; max-height: 105px; object-fit: cover; border-radius: 5px; display: block; margin-bottom: 6px; }
   .upload-box .upload-label { font-size: 11px; color: var(--text-2); }
   .upload-actions { display: flex; justify-content: center; gap: 6px; margin-top: 6px; flex-wrap: wrap; }
 
@@ -174,15 +186,7 @@ export function renderWebUiHtml(): string {
   .ref-meta .tag { font-size: 11px; color: var(--accent); font-weight: 600; }
   .ref-meta .name { font-size: 11px; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
-  /* Free First-Frame Image Strip */
-  .img-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
-  .img-card {
-    border: 1px solid var(--border); border-radius: var(--radius-sm); overflow: hidden; background: var(--bg-base);
-  }
-  .img-card img { width: 100%; aspect-ratio: 16/9; object-fit: cover; display: block; }
-  .img-card-actions { padding: 6px; display: flex; flex-wrap: wrap; gap: 4px; }
-
-  /* Right Column: Queue + Gallery */
+  /* Right Column: Queue + Dual Gallery */
   .content-col {
     overflow-y: auto;
     padding: 14px 16px;
@@ -195,8 +199,15 @@ export function renderWebUiHtml(): string {
     display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap;
   }
   .section-head h2 { font-size: 14px; font-weight: 600; }
+  .gallery-tabs {
+    display: inline-flex; gap: 4px; background: var(--bg-elev); padding: 3px; border-radius: var(--radius-sm);
+  }
+  .gallery-tab {
+    padding: 5px 10px; border-radius: 5px; font-size: 12px; font-weight: 500; color: var(--text-2);
+  }
+  .gallery-tab.active { background: var(--bg-base); color: var(--text-1); box-shadow: 0 1px 2px rgba(0,0,0,0.08); }
   .filter-bar { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-  .filter-bar input { width: 170px; padding: 5px 8px; font-size: 12px; }
+  .filter-bar input { width: 165px; padding: 5px 8px; font-size: 12px; }
 
   /* Active Queue */
   .queue-list { display: flex; flex-direction: column; gap: 8px; }
@@ -210,24 +221,24 @@ export function renderWebUiHtml(): string {
   .progress-fill { height: 100%; background: var(--accent); transition: width 0.3s ease; }
   .queue-meta { display: flex; align-items: center; justify-content: space-between; font-size: 11px; color: var(--text-2); gap: 8px; }
 
-  /* Video Gallery */
+  /* Gallery Grid */
   .gallery-grid {
     display: grid;
-    grid-template-columns: repeat(auto-fill, minmax(255px, 1fr));
+    grid-template-columns: repeat(auto-fill, minmax(248px, 1fr));
     gap: 12px;
   }
-  .video-card {
+  .media-card {
     border: 1px solid var(--border); border-radius: var(--radius); background: var(--bg-card);
     overflow: hidden; display: flex; flex-direction: column; transition: border-color 0.15s;
   }
-  .video-card:hover { border-color: var(--border-strong); }
-  .video-thumb {
+  .media-card:hover { border-color: var(--border-strong); }
+  .media-thumb {
     position: relative; aspect-ratio: 16/9; background: #0b0d12; cursor: pointer; overflow: hidden;
     display: flex; align-items: center; justify-content: center;
   }
-  .video-thumb video { width: 100%; height: 100%; object-fit: cover; display: block; }
-  .video-thumb .placeholder { padding: 14px; text-align: center; color: #94a3b8; font-size: 12px; }
-  .video-badges {
+  .media-thumb video, .media-thumb img { width: 100%; height: 100%; object-fit: cover; display: block; }
+  .media-thumb .placeholder { padding: 14px; text-align: center; color: #94a3b8; font-size: 12px; }
+  .media-badges {
     position: absolute; top: 6px; left: 6px; right: 6px; display: flex; justify-content: space-between; pointer-events: none;
   }
   .vbadge {
@@ -236,29 +247,29 @@ export function renderWebUiHtml(): string {
   }
   .vbadge.ok { background: rgba(22, 163, 74, 0.85); }
   .vbadge.err { background: rgba(220, 38, 38, 0.88); }
-  .video-body { padding: 10px; display: flex; flex-direction: column; gap: 7px; flex: 1; }
-  .video-prompt {
+  .media-body { padding: 10px; display: flex; flex-direction: column; gap: 7px; flex: 1; }
+  .media-prompt {
     font-size: 12px; color: var(--text-1);
     display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
     min-height: 36px;
   }
-  .video-err { font-size: 11px; color: var(--danger); background: rgba(220, 38, 38, 0.08); padding: 5px 7px; border-radius: 5px; }
-  .video-sub { font-size: 11px; color: var(--text-3); display: flex; justify-content: space-between; }
-  .video-actions { display: flex; flex-wrap: wrap; gap: 5px; margin-top: auto; }
+  .media-err { font-size: 11px; color: var(--danger); background: rgba(220, 38, 38, 0.08); padding: 5px 7px; border-radius: 5px; }
+  .media-sub { font-size: 11px; color: var(--text-3); display: flex; justify-content: space-between; gap: 6px; }
+  .media-actions { display: flex; flex-wrap: wrap; gap: 5px; margin-top: auto; }
 
   .empty-state {
     border: 1px dashed var(--border-strong); border-radius: var(--radius);
     padding: 36px 20px; text-align: center; color: var(--text-3);
   }
 
-  /* Drawer & Lightbox */
+  /* Drawers & Lightboxes */
   .backdrop {
     position: fixed; inset: 0; background: rgba(0,0,0,0.52); z-index: 50;
     display: none; align-items: center; justify-content: center;
   }
   .backdrop.open { display: flex; }
   .drawer {
-    position: fixed; top: 0; right: 0; bottom: 0; width: min(440px, 94vw);
+    position: fixed; top: 0; right: 0; bottom: 0; width: min(460px, 94vw);
     background: var(--bg-base); border-left: 1px solid var(--border);
     z-index: 60; padding: 16px; overflow-y: auto; display: none; flex-direction: column; gap: 14px;
     box-shadow: -8px 0 28px rgba(0,0,0,0.22);
@@ -270,12 +281,20 @@ export function renderWebUiHtml(): string {
   }
   .key-row-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 
+  .stat-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px; }
+  .stat-card {
+    border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--bg-card);
+    padding: 10px 12px;
+  }
+  .stat-card .k { font-size: 11px; color: var(--text-3); }
+  .stat-card .v { font-size: 18px; font-weight: 700; margin-top: 2px; }
+
   .lightbox-box {
-    width: min(900px, 92vw); max-height: 90vh; background: var(--bg-base);
+    width: min(920px, 92vw); max-height: 90vh; background: var(--bg-base);
     border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden;
     display: flex; flex-direction: column;
   }
-  .lightbox-box video { width: 100%; max-height: 68vh; background: #000; display: block; }
+  .lightbox-box video, .lightbox-box img { width: 100%; max-height: 68vh; object-fit: contain; background: #000; display: block; }
   .lightbox-foot { padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; }
 
   .toast {
@@ -290,26 +309,27 @@ export function renderWebUiHtml(): string {
 <body>
   <header class="topbar">
     <div class="brand">
-      <h1>Agnes 免费视频生成台</h1>
-      <span class="pill zero">0 Token 纯面板</span>
+      <h1>Agnes 免费视频与生图工作台</h1>
+      <span class="pill zero">对话 0 Token</span>
       <span class="pill" id="regionBadge">国内站</span>
       <span class="pill" id="keyCountBadge">未配置 Key</span>
     </div>
     <div class="top-actions">
+      <button class="btn" id="openUsageBtn" type="button">🪙 优化用量: <strong id="topUsageTokens">0</strong></button>
       <button class="btn" id="openSettingsBtn" type="button">⚙ 设置与 Key 池</button>
     </div>
   </header>
 
   <main class="workspace">
-    <!-- Left Column: Generator Form -->
+    <!-- Left Column: Studio Form -->
     <aside class="studio-col">
       <div class="tabs">
         <button class="tab-btn active" data-tab="video" type="button">🎬 生成视频</button>
-        <button class="tab-btn" data-tab="image" type="button">🖼 免费首帧生图</button>
+        <button class="tab-btn" data-tab="image" type="button">🖼 生成图片</button>
       </div>
 
       <!-- VIDEO TAB -->
-      <div id="tabVideo" style="display:flex;flex-direction:column;gap:12px;">
+      <div id="tabVideo" style="display:flex;flex-direction:column;gap:11px;">
         <div class="mode-bar">
           <button class="mode-btn active" data-mode="text" type="button">文生视频</button>
           <button class="mode-btn" data-mode="keyframe" type="button">首尾帧</button>
@@ -317,8 +337,24 @@ export function renderWebUiHtml(): string {
         </div>
 
         <div class="field">
-          <label>提示词 (Prompt) <span class="hint">中英文皆可</span></label>
+          <label>视频提示词 (Prompt) <span class="hint">中英文皆可</span></label>
           <textarea id="videoPrompt" placeholder="例如：夜雨里漂过水洼的纸船，暖黄路灯倒影，缓慢推近，电影感柔焦..."></textarea>
+          <!-- DSH Model Prompt Optimizer -->
+          <div class="opt-bar">
+            <div class="opt-row">
+              <select id="videoOptModel" title="选择 DSH 已接入模型" style="flex:1;"></select>
+              <select id="videoOptStyle" style="width:94px;flex-shrink:0;">
+                <option value="zh-cinematic">中文电影级</option>
+                <option value="en-pro">英文专业版</option>
+                <option value="refine">原意微调</option>
+              </select>
+              <button class="btn sm primary" id="videoOptBtn" type="button" style="flex-shrink:0;">✨ 优化</button>
+              <button class="btn sm hidden" id="videoOptUndoBtn" type="button" style="flex-shrink:0;">↩ 撤回</button>
+            </div>
+            <div class="opt-meta">
+              <span id="videoOptInfo">使用 DSH 已接入模型优化提示词（按点击计费）</span>
+            </div>
+          </div>
           <div class="chips" id="promptChips">
             <button class="chip" type="button" data-add="电影级光效，浅景深">电影光效</button>
             <button class="chip" type="button" data-add="镜头缓慢向前推进">缓慢推镜</button>
@@ -334,7 +370,7 @@ export function renderWebUiHtml(): string {
           <div class="grid-2">
             <div class="field">
               <label>首帧图 <span class="hint">必填</span></label>
-              <div class="upload-box" id="firstFrameBox">
+              <div class="upload-box">
                 <img id="firstFramePreview" class="hidden" alt="首帧" />
                 <div class="upload-label" id="firstFrameLabel">点击上传首帧图</div>
                 <input type="file" id="firstFrameInput" accept="image/*" class="hidden" />
@@ -346,7 +382,7 @@ export function renderWebUiHtml(): string {
             </div>
             <div class="field">
               <label>尾帧图 <span class="hint">可选</span></label>
-              <div class="upload-box" id="lastFrameBox">
+              <div class="upload-box">
                 <img id="lastFramePreview" class="hidden" alt="尾帧" />
                 <div class="upload-label" id="lastFrameLabel">点击上传尾帧图</div>
                 <input type="file" id="lastFrameInput" accept="image/*" class="hidden" />
@@ -377,14 +413,14 @@ export function renderWebUiHtml(): string {
 
         <div class="grid-2">
           <div class="field">
-            <label>模型</label>
+            <label>视频模型</label>
             <select id="videoModelSelect">
               <option value="agnes-video-2.5-flash">agnes-video-2.5-flash (免费)</option>
               <option value="agnes-video-2.5">agnes-video-2.5</option>
               <option value="agnes-video-3.0-preview">agnes-video-3.0-preview</option>
               <option value="__custom__">自定义模型...</option>
             </select>
-            <input type="text" id="videoModelCustom" class="hidden" placeholder="输入模型 ID" />
+            <input type="text" id="videoModelCustom" class="hidden" placeholder="输入视频模型 ID" />
           </div>
           <div class="field">
             <label>分辨率 <span class="hint" id="sizeHint">Flash 锁定 720P</span></label>
@@ -422,52 +458,116 @@ export function renderWebUiHtml(): string {
         </button>
       </div>
 
-      <!-- FREE FIRST-FRAME IMAGE TAB -->
-      <div id="tabImage" class="hidden" style="display:flex;flex-direction:column;gap:12px;">
-        <div class="field">
-          <label>首帧图提示词 <span class="hint">调用免费 agnes-image-2.5-flash</span></label>
-          <textarea id="imagePrompt" placeholder="描述你想锁定的首帧画面，出图后可一键设为视频首帧..."></textarea>
+      <!-- AGNES IMAGE STUDIO TAB -->
+      <div id="tabImage" class="hidden" style="display:flex;flex-direction:column;gap:11px;">
+        <div class="mode-bar two">
+          <button class="mode-btn active" data-img-mode="text" type="button">文生图</button>
+          <button class="mode-btn" data-img-mode="edit" type="button">图生图 · 多图编辑</button>
         </div>
+
+        <div class="field">
+          <label>生图提示词 (Prompt) <span class="hint">出图可一键转视频首帧</span></label>
+          <textarea id="imagePrompt" placeholder="描述你想生成的画面，或在图生图模式下输入风格转换/局部修改指令..."></textarea>
+          <!-- DSH Model Prompt Optimizer -->
+          <div class="opt-bar">
+            <div class="opt-row">
+              <select id="imageOptModel" title="选择 DSH 已接入模型" style="flex:1;"></select>
+              <select id="imageOptStyle" style="width:94px;flex-shrink:0;">
+                <option value="zh-cinematic">中文质感</option>
+                <option value="en-pro">英文专业版</option>
+                <option value="refine">原意微调</option>
+              </select>
+              <button class="btn sm primary" id="imageOptBtn" type="button" style="flex-shrink:0;">✨ 优化</button>
+              <button class="btn sm hidden" id="imageOptUndoBtn" type="button" style="flex-shrink:0;">↩ 撤回</button>
+            </div>
+            <div class="opt-meta">
+              <span id="imageOptInfo">使用 DSH 已接入模型优化生图提示词</span>
+            </div>
+          </div>
+          <div class="chips" id="imageChips">
+            <button class="chip" type="button" data-add="电影级光影，超高清细节，8K 质感">电影质感</button>
+            <button class="chip" type="button" data-add="新海诚风格动漫插画，通透光感">动漫插画</button>
+            <button class="chip" type="button" data-add="商业产品棚拍，干净柔和布光">商业棚拍</button>
+            <button class="chip" type="button" data-add="赛博朋克霓虹都市，雨夜反射">赛博朋克</button>
+            <button class="chip" type="button" data-add="新中式国风美学，水墨留白">国风美学</button>
+          </div>
+        </div>
+
+        <!-- Image-to-Image Reference List -->
+        <div id="imgEditSection" class="hidden field">
+          <label>参考原图 (最多 5 张) <span class="hint">支持风格迁移/局部编辑/多图融合</span></label>
+          <div class="ref-list" id="imgEditRefsList"></div>
+          <input type="file" id="imgEditRefInput" accept="image/*" multiple class="hidden" />
+          <button class="btn sm" type="button" id="addImgEditRefBtn">+ 上传参考原图</button>
+        </div>
+
         <div class="grid-2">
           <div class="field">
-            <label>尺寸</label>
-            <select id="imageSize">
-              <option value="1024x576">1024×576 (16:9)</option>
-              <option value="576x1024">576×1024 (9:16)</option>
-              <option value="1024x1024">1024×1024 (1:1)</option>
-              <option value="1024x768">1024×768 (4:3)</option>
+            <label>生图模型</label>
+            <select id="imageModelSelect">
+              <option value="agnes-image-2.5-flash">agnes-image-2.5-flash (免费)</option>
+              <option value="agnes-image-2.1-flash">agnes-image-2.1-flash (免费)</option>
+              <option value="__custom__">自定义模型...</option>
             </select>
+            <input type="text" id="imageModelCustom" class="hidden" placeholder="输入生图模型 ID" />
           </div>
           <div class="field">
-            <label>生成张数</label>
-            <select id="imageCount">
-              <option value="1">1 张</option>
-              <option value="2">2 张</option>
-              <option value="4">4 张</option>
+            <label>清晰度 / 尺寸</label>
+            <select id="imageSize">
+              <option value="2K">2K（推荐）</option>
+              <option value="1K">1K（快速）</option>
+              <option value="3K">3K</option>
+              <option value="4K">4K</option>
+              <option value="1024x1024">1024×1024</option>
+              <option value="1024x576">1024×576</option>
+              <option value="576x1024">576×1024</option>
             </select>
           </div>
         </div>
-        <button class="btn primary" id="submitImageBtn" type="button" style="padding:9px;">
-          ✨ 免费生成首帧图
-        </button>
+
         <div class="field">
-          <label>已生成 / 已提取的帧图 <span class="hint">一键填入视频表单</span></label>
-          <div class="img-grid" id="imageGallery"></div>
+          <label>画幅比例</label>
+          <div class="ratio-row four" id="imgRatioRow">
+            <button class="ratio-btn active" type="button" data-img-ratio="16:9">16:9</button>
+            <button class="ratio-btn" type="button" data-img-ratio="9:16">9:16</button>
+            <button class="ratio-btn" type="button" data-img-ratio="1:1">1:1</button>
+            <button class="ratio-btn" type="button" data-img-ratio="4:3">4:3</button>
+            <button class="ratio-btn" type="button" data-img-ratio="3:4">3:4</button>
+            <button class="ratio-btn" type="button" data-img-ratio="3:2">3:2</button>
+            <button class="ratio-btn" type="button" data-img-ratio="2:3">2:3</button>
+            <button class="ratio-btn" type="button" data-img-ratio="21:9">21:9</button>
+          </div>
         </div>
+
+        <div class="field">
+          <label>一次生成张数</label>
+          <select id="imageCount">
+            <option value="1">1 张</option>
+            <option value="2">2 张</option>
+            <option value="4">4 张</option>
+          </select>
+        </div>
+
+        <button class="btn primary" id="submitImageBtn" type="button" style="padding:10px;font-size:13px;">
+          🎨 免费生成图片
+        </button>
       </div>
     </aside>
 
-    <!-- Right Column: Queue + Gallery -->
+    <!-- Right Column: Queue + Dual Gallery -->
     <section class="content-col">
       <div id="activeQueueBlock" class="hidden">
         <div class="section-head" style="margin-bottom:8px;">
-          <h2>⏳ 进行中队列 (<span id="activeQueueCount">0</span>)</h2>
+          <h2>⏳ 进行中视频队列 (<span id="activeQueueCount">0</span>)</h2>
         </div>
         <div class="queue-list" id="activeQueueList"></div>
       </div>
 
       <div class="section-head">
-        <h2>🎞 作品画廊 (<span id="galleryCount">0</span>)</h2>
+        <div class="gallery-tabs">
+          <button class="gallery-tab active" data-gallery="video" type="button">🎞 视频画廊 (<span id="videoGalleryCount">0</span>)</button>
+          <button class="gallery-tab" data-gallery="image" type="button">🖼 图片画廊 (<span id="imageGalleryCount">0</span>)</button>
+        </div>
         <div class="filter-bar">
           <select id="statusFilter" style="width:auto;padding:5px 8px;font-size:12px;">
             <option value="all">全部状态</option>
@@ -479,20 +579,23 @@ export function renderWebUiHtml(): string {
         </div>
       </div>
 
-      <div class="gallery-grid" id="galleryGrid"></div>
+      <div class="gallery-grid" id="videoGalleryGrid"></div>
+      <div class="gallery-grid hidden" id="imageGalleryGrid"></div>
     </section>
   </main>
 
-  <!-- Settings Drawer -->
+  <!-- Backdrop -->
   <div class="backdrop" id="drawerBackdrop"></div>
+
+  <!-- Settings Drawer -->
   <div class="drawer" id="settingsDrawer">
     <div class="section-head">
-      <h2>⚙ Agnes 节点与多 Key 池设置</h2>
+      <h2>⚙ 节点、Key 池与优化模型设置</h2>
       <button class="btn sm" id="closeSettingsBtn" type="button">关闭</button>
     </div>
 
     <div class="field">
-      <label>API 节点区域</label>
+      <label>Agnes API 节点区域</label>
       <select id="setRegion">
         <option value="cn">中国大陆站（推荐，免代理）：apihub.agnes-ai.cn/v1</option>
         <option value="global">国际站：apihub.agnes-ai.com/v1</option>
@@ -506,7 +609,7 @@ export function renderWebUiHtml(): string {
     </div>
 
     <div class="field">
-      <label>免费 API Key 池 <span class="hint">可填多个，429 自动轮切</span></label>
+      <label>免费 Agnes API Key 池 <span class="hint">可填多个，429 自动轮切</span></label>
       <div style="display:flex;gap:6px;">
         <input type="text" id="newKeyLabel" placeholder="备注名(可选)" style="width:110px;flex-shrink:0;" />
         <input type="password" id="newKeyValue" placeholder="粘贴 sk-..." />
@@ -521,7 +624,13 @@ export function renderWebUiHtml(): string {
     </div>
 
     <div class="field">
-      <label>本地 MP4 保存目录</label>
+      <label>默认提示词优化模型（来自 DSH） <button class="btn sm" id="refreshModelsBtn" type="button">↻ 刷新模型</button></label>
+      <select id="setOptModel"></select>
+      <span class="hint" id="dshModelStatusHint"></span>
+    </div>
+
+    <div class="field">
+      <label>本地 MP4 / 图片保存目录</label>
       <input type="text" id="setOutputDir" />
     </div>
 
@@ -539,7 +648,32 @@ export function renderWebUiHtml(): string {
     <button class="btn primary" id="saveSettingsBtn" type="button" style="padding:9px;">保存设置</button>
   </div>
 
-  <!-- Cinema Lightbox -->
+  <!-- Token Usage Drawer -->
+  <div class="drawer" id="usageDrawer">
+    <div class="section-head">
+      <h2>🪙 DSH 提示词优化 Token 用量</h2>
+      <button class="btn sm" id="closeUsageBtn" type="button">关闭</button>
+    </div>
+    <div class="hint" style="background:var(--bg-card);padding:8px 10px;border-radius:var(--radius-sm);border:1px solid var(--border);">
+      说明：本插件不注册任何对话工具，平时在 DSH 聊天严格 <strong>0 Token</strong>。下方仅统计你在面板手动点击「✨ 优化」调用 DSH 模型产生的真实/估算 Token 用量。
+    </div>
+    <div class="stat-grid">
+      <div class="stat-card"><div class="k">累计优化次数</div><div class="v" id="statCalls">0</div></div>
+      <div class="stat-card"><div class="k">总计 Tokens</div><div class="v" id="statTotal">0</div></div>
+      <div class="stat-card"><div class="k">输入 Tokens</div><div class="v" id="statIn">0</div></div>
+      <div class="stat-card"><div class="k">输出 Tokens</div><div class="v" id="statOut">0</div></div>
+    </div>
+    <div class="field">
+      <label>按模型统计</label>
+      <div id="usageByModelList" style="display:flex;flex-direction:column;gap:6px;"></div>
+    </div>
+    <div class="field">
+      <label>最近优化记录 <button class="btn sm danger" id="resetUsageBtn" type="button">清空记录</button></label>
+      <div id="usageRecentList" style="display:flex;flex-direction:column;gap:6px;"></div>
+    </div>
+  </div>
+
+  <!-- Video Lightbox -->
   <div class="backdrop" id="lightboxBackdrop">
     <div class="lightbox-box">
       <video id="lightboxVideo" controls autoplay playsinline></video>
@@ -557,6 +691,25 @@ export function renderWebUiHtml(): string {
     </div>
   </div>
 
+  <!-- Image Lightbox -->
+  <div class="backdrop" id="imgLightboxBackdrop">
+    <div class="lightbox-box">
+      <img id="imgLightboxImg" alt="预览" />
+      <div class="lightbox-foot">
+        <div id="imgLightboxPrompt" style="font-size:13px;font-weight:500;"></div>
+        <div id="imgLightboxMeta" style="font-size:11px;color:var(--text-3);"></div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <button class="btn sm primary" id="ilbToFirstBtn" type="button">🎬 设为视频首帧</button>
+          <button class="btn sm" id="ilbToLastBtn" type="button">设为视频尾帧</button>
+          <button class="btn sm" id="ilbToEditBtn" type="button">🎨 图生图再编辑</button>
+          <button class="btn sm" id="ilbFolderBtn" type="button">📂 打开目录</button>
+          <button class="btn sm" id="ilbCopyPathBtn" type="button">📋 复制路径</button>
+          <button class="btn sm" id="ilbCloseBtn" type="button" style="margin-left:auto;">关闭</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
   <div class="toast" id="toast"></div>
 
 <script>
@@ -565,13 +718,22 @@ export function renderWebUiHtml(): string {
     settings: null,
     tasks: [],
     images: [],
+    llm: { available: false, defaultModel: null, models: [] },
+    usage: { totalCalls: 0, totalInputTokens: 0, totalOutputTokens: 0, totalTokens: 0, byModel: [], recent: [] },
     mode: 'text',
     ratio: '16:9',
+    imgMode: 'text',
+    imgRatio: '16:9',
+    activeGallery: 'video',
     firstFrame: '',
     lastFrame: '',
     refImages: [],
     refAudios: [],
-    lightboxTaskId: null
+    imgEditRefs: [],
+    prevVideoPrompt: null,
+    prevImagePrompt: null,
+    lightboxTaskId: null,
+    lightboxImageId: null
   };
 
   function apiUrl(p) {
@@ -586,13 +748,17 @@ export function renderWebUiHtml(): string {
     el.textContent = msg;
     el.classList.add('show');
     clearTimeout(el._t);
-    el._t = setTimeout(function () { el.classList.remove('show'); }, 2600);
+    el._t = setTimeout(function () { el.classList.remove('show'); }, 2800);
   }
 
   function fmtBytes(n) {
     if (!n) return '';
     if (n < 1024 * 1024) return (n / 1024).toFixed(0) + ' KB';
     return (n / (1024 * 1024)).toFixed(1) + ' MB';
+  }
+
+  function fmtNum(n) {
+    return Number(n || 0).toLocaleString('en-US');
   }
 
   function fmtTime(ts) {
@@ -613,12 +779,10 @@ export function renderWebUiHtml(): string {
   }
 
   // Theme sync with DSH host
-  function applyThemeFromQuery() {
-    var params = new URLSearchParams(location.search);
-    var t = params.get('theme');
+  (function () {
+    var t = new URLSearchParams(location.search).get('theme');
     if (t === 'dark' || t === 'light') document.documentElement.setAttribute('data-theme', t);
-  }
-  applyThemeFromQuery();
+  })();
   window.addEventListener('message', function (ev) {
     if (!ev.data || ev.data.type !== 'dsh-agnes-video-studio:theme') return;
     if (ev.data.theme === 'dark' || ev.data.theme === 'light') {
@@ -631,40 +795,81 @@ export function renderWebUiHtml(): string {
     }
   });
 
-  // Tab switch
-  document.querySelectorAll('.tab-btn').forEach(function (btn) {
-    btn.addEventListener('click', function () {
-      var target = btn.getAttribute('data-tab');
-      document.querySelectorAll('.tab-btn').forEach(function (b) { b.classList.toggle('active', b === btn); });
-      $('tabVideo').classList.toggle('hidden', target !== 'video');
-      $('tabImage').classList.toggle('hidden', target !== 'image');
+  // Left studio tabs & right gallery switcher
+  function switchStudioTab(target) {
+    document.querySelectorAll('.tab-btn').forEach(function (b) {
+      b.classList.toggle('active', b.getAttribute('data-tab') === target);
     });
+    $('tabVideo').classList.toggle('hidden', target !== 'video');
+    $('tabImage').classList.toggle('hidden', target !== 'image');
+    switchGallery(target);
+  }
+  document.querySelectorAll('.tab-btn').forEach(function (btn) {
+    btn.addEventListener('click', function () { switchStudioTab(btn.getAttribute('data-tab')); });
   });
 
-  // Mode switch
+  function switchGallery(which) {
+    state.activeGallery = which;
+    document.querySelectorAll('.gallery-tab').forEach(function (b) {
+      b.classList.toggle('active', b.getAttribute('data-gallery') === which);
+    });
+    $('videoGalleryGrid').classList.toggle('hidden', which !== 'video');
+    $('imageGalleryGrid').classList.toggle('hidden', which !== 'image');
+    // Adjust filter dropdown options subtly
+    var sf = $('statusFilter');
+    sf.querySelector('option[value="succeeded"]').disabled = which === 'image';
+    sf.querySelector('option[value="failed"]').disabled = which === 'image';
+    if (which === 'image' && (sf.value === 'succeeded' || sf.value === 'failed')) sf.value = 'all';
+    if (which === 'video') renderTasks(); else renderImages();
+  }
+  document.querySelectorAll('.gallery-tab').forEach(function (b) {
+    b.addEventListener('click', function () { switchGallery(b.getAttribute('data-gallery')); });
+  });
+
+  // Video modes
   function setMode(mode) {
     state.mode = mode;
-    document.querySelectorAll('.mode-btn').forEach(function (b) {
+    document.querySelectorAll('[data-mode]').forEach(function (b) {
       b.classList.toggle('active', b.getAttribute('data-mode') === mode);
     });
     $('keyframeSection').classList.toggle('hidden', mode !== 'keyframe');
     $('referenceSection').classList.toggle('hidden', mode !== 'reference');
   }
-  document.querySelectorAll('.mode-btn').forEach(function (b) {
+  document.querySelectorAll('[data-mode]').forEach(function (b) {
     b.addEventListener('click', function () { setMode(b.getAttribute('data-mode')); });
+  });
+
+  // Image modes
+  function setImgMode(mode) {
+    state.imgMode = mode;
+    document.querySelectorAll('[data-img-mode]').forEach(function (b) {
+      b.classList.toggle('active', b.getAttribute('data-img-mode') === mode);
+    });
+    $('imgEditSection').classList.toggle('hidden', mode !== 'edit');
+  }
+  document.querySelectorAll('[data-img-mode]').forEach(function (b) {
+    b.addEventListener('click', function () { setImgMode(b.getAttribute('data-img-mode')); });
   });
 
   // Prompt chips
   $('promptChips').addEventListener('click', function (ev) {
     var btn = ev.target.closest('.chip');
     if (!btn) return;
-    var add = btn.getAttribute('data-add');
     var ta = $('videoPrompt');
+    var add = btn.getAttribute('data-add');
+    ta.value = ta.value.trim() ? (ta.value.trim().replace(/[，,。.]$/, '') + '，' + add) : add;
+    ta.focus();
+  });
+  $('imageChips').addEventListener('click', function (ev) {
+    var btn = ev.target.closest('.chip');
+    if (!btn) return;
+    var ta = $('imagePrompt');
+    var add = btn.getAttribute('data-add');
     ta.value = ta.value.trim() ? (ta.value.trim().replace(/[，,。.]$/, '') + '，' + add) : add;
     ta.focus();
   });
 
-  // Model & 720P flash guard
+  // Model & Flash 720P guard
   function syncModelConstraints() {
     var sel = $('videoModelSelect').value;
     var customInput = $('videoModelCustom');
@@ -685,24 +890,156 @@ export function renderWebUiHtml(): string {
   $('videoModelCustom').addEventListener('input', syncModelConstraints);
   syncModelConstraints();
 
-  // Seconds slider
+  $('imageModelSelect').addEventListener('change', function () {
+    $('imageModelCustom').classList.toggle('hidden', $('imageModelSelect').value !== '__custom__');
+  });
+
+  // Seconds slider & Ratios
   $('videoSeconds').addEventListener('input', function (ev) {
     $('secondsValue').textContent = ev.target.value;
   });
-
-  // Ratio buttons
   function setRatio(r) {
     state.ratio = r;
-    document.querySelectorAll('.ratio-btn').forEach(function (b) {
+    document.querySelectorAll('[data-ratio]').forEach(function (b) {
       b.classList.toggle('active', b.getAttribute('data-ratio') === r);
     });
   }
   $('ratioRow').addEventListener('click', function (ev) {
-    var b = ev.target.closest('.ratio-btn');
+    var b = ev.target.closest('[data-ratio]');
     if (b) setRatio(b.getAttribute('data-ratio'));
   });
+  function setImgRatio(r) {
+    state.imgRatio = r;
+    document.querySelectorAll('[data-img-ratio]').forEach(function (b) {
+      b.classList.toggle('active', b.getAttribute('data-img-ratio') === r);
+    });
+  }
+  $('imgRatioRow').addEventListener('click', function (ev) {
+    var b = ev.target.closest('[data-img-ratio]');
+    if (b) setImgRatio(b.getAttribute('data-img-ratio'));
+  });
 
-  // File upload helpers
+  // DSH Connected Models selector rendering
+  function populateModelSelect(selectEl, savedVal) {
+    selectEl.innerHTML = '';
+    var defOpt = document.createElement('option');
+    defOpt.value = '';
+    var dm = state.llm && state.llm.defaultModel;
+    defOpt.textContent = dm ? ('跟随 DSH 默认 (' + dm.model + ')') : '跟随 DSH 默认模型';
+    selectEl.appendChild(defOpt);
+
+    (state.llm.models || []).forEach(function (m) {
+      var opt = document.createElement('option');
+      opt.value = m.provider + '::' + m.model;
+      opt.textContent = m.label ? (m.provider + ' / ' + m.label) : (m.provider + ' / ' + m.model);
+      selectEl.appendChild(opt);
+    });
+
+    if (savedVal) {
+      var exists = Array.from(selectEl.options).some(function (o) { return o.value === savedVal; });
+      if (!exists) {
+        var extra = document.createElement('option');
+        extra.value = savedVal;
+        extra.textContent = savedVal.replace('::', ' / ');
+        selectEl.appendChild(extra);
+      }
+      selectEl.value = savedVal;
+    }
+  }
+
+  function renderLlmSelectors() {
+    var savedVal = (state.settings && state.settings.optimizerProvider && state.settings.optimizerModel)
+      ? (state.settings.optimizerProvider + '::' + state.settings.optimizerModel)
+      : '';
+    populateModelSelect($('videoOptModel'), savedVal);
+    populateModelSelect($('imageOptModel'), savedVal);
+    populateModelSelect($('setOptModel'), savedVal);
+
+    var hint = $('dshModelStatusHint');
+    if (state.llm && state.llm.available) {
+      hint.textContent = '✓ 已连接到 DSH 宿主模型服务（发现 ' + (state.llm.models || []).length + ' 个可用模型）';
+    } else {
+      hint.textContent = '未检测到 DSH 模型服务（请在 DSH 客户端内打开本插件并配置至少一个模型）';
+    }
+  }
+
+  function parseModelVal(v) {
+    if (!v || v.indexOf('::') < 0) return { provider: undefined, model: undefined };
+    var parts = v.split('::');
+    return { provider: parts[0], model: parts.slice(1).join('::') };
+  }
+
+  async function runPromptOptimization(target) {
+    var isVideo = target === 'video';
+    var ta = $(isVideo ? 'videoPrompt' : 'imagePrompt');
+    var rawPrompt = ta.value.trim();
+    if (!rawPrompt) { showToast('请先输入一段原始提示词'); return; }
+
+    var btn = $(isVideo ? 'videoOptBtn' : 'imageOptBtn');
+    var undoBtn = $(isVideo ? 'videoOptUndoBtn' : 'imageOptUndoBtn');
+    var infoEl = $(isVideo ? 'videoOptInfo' : 'imageOptInfo');
+    var chosen = parseModelVal($(isVideo ? 'videoOptModel' : 'imageOptModel').value);
+    var style = $(isVideo ? 'videoOptStyle' : 'imageOptStyle').value;
+
+    btn.disabled = true;
+    btn.textContent = '优化中…';
+    try {
+      var res = await apiFetch('/api/llm/optimize', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          target: target,
+          prompt: rawPrompt,
+          mode: isVideo ? state.mode : state.imgMode,
+          aspectRatio: isVideo ? state.ratio : state.imgRatio,
+          seconds: isVideo ? (Number($('videoSeconds').value) || 5) : undefined,
+          style: style,
+          provider: chosen.provider,
+          model: chosen.model
+        })
+      });
+      if (isVideo) state.prevVideoPrompt = rawPrompt;
+      else state.prevImagePrompt = rawPrompt;
+      ta.value = res.optimizedPrompt;
+      undoBtn.classList.remove('hidden');
+
+      if (res.usage) {
+        state.usage = res.usage;
+        renderUsage();
+      }
+      if (res.lastUsage) {
+        var u = res.lastUsage;
+        infoEl.textContent = '✓ ' + u.model + ' · 输入 ' + u.inputTokens + ' + 输出 ' + u.outputTokens + ' = ' + u.totalTokens + ' tokens' + (u.estimated ? ' (估算)' : '');
+      }
+      showToast('提示词优化完成');
+    } catch (e) {
+      showToast(e.message);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = '✨ 优化';
+    }
+  }
+
+  $('videoOptBtn').addEventListener('click', function () { void runPromptOptimization('video'); });
+  $('imageOptBtn').addEventListener('click', function () { void runPromptOptimization('image'); });
+  $('videoOptUndoBtn').addEventListener('click', function () {
+    if (state.prevVideoPrompt !== null) {
+      $('videoPrompt').value = state.prevVideoPrompt;
+      state.prevVideoPrompt = null;
+      $('videoOptUndoBtn').classList.add('hidden');
+      showToast('已撤回原提示词');
+    }
+  });
+  $('imageOptUndoBtn').addEventListener('click', function () {
+    if (state.prevImagePrompt !== null) {
+      $('imagePrompt').value = state.prevImagePrompt;
+      state.prevImagePrompt = null;
+      $('imageOptUndoBtn').classList.add('hidden');
+      showToast('已撤回原提示词');
+    }
+  });
+
+  // Upload helpers
   function readFileAsDataUrl(file) {
     return new Promise(function (resolve, reject) {
       var reader = new FileReader();
@@ -711,7 +1048,6 @@ export function renderWebUiHtml(): string {
       reader.readAsDataURL(file);
     });
   }
-
   async function uploadLocalFile(file, kind) {
     var dataUri = await readFileAsDataUrl(file);
     return apiFetch('/api/upload', {
@@ -743,32 +1079,21 @@ export function renderWebUiHtml(): string {
       $('clearLastFrameBtn').classList.add('hidden');
     }
   }
-
   $('pickFirstFrameBtn').addEventListener('click', function () { $('firstFrameInput').click(); });
   $('pickLastFrameBtn').addEventListener('click', function () { $('lastFrameInput').click(); });
   $('clearFirstFrameBtn').addEventListener('click', function () { state.firstFrame = ''; renderKeyframePreviews(); });
   $('clearLastFrameBtn').addEventListener('click', function () { state.lastFrame = ''; renderKeyframePreviews(); });
-
   $('firstFrameInput').addEventListener('change', async function (ev) {
-    var f = ev.target.files && ev.target.files[0];
-    ev.target.value = '';
+    var f = ev.target.files && ev.target.files[0]; ev.target.value = '';
     if (!f) return;
-    try {
-      var up = await uploadLocalFile(f, 'image');
-      state.firstFrame = up.localFilePath;
-      renderKeyframePreviews();
-    } catch (e) { showToast(e.message); }
+    try { state.firstFrame = (await uploadLocalFile(f, 'image')).localFilePath; renderKeyframePreviews(); }
+    catch (e) { showToast(e.message); }
   });
-
   $('lastFrameInput').addEventListener('change', async function (ev) {
-    var f = ev.target.files && ev.target.files[0];
-    ev.target.value = '';
+    var f = ev.target.files && ev.target.files[0]; ev.target.value = '';
     if (!f) return;
-    try {
-      var up = await uploadLocalFile(f, 'image');
-      state.lastFrame = up.localFilePath;
-      renderKeyframePreviews();
-    } catch (e) { showToast(e.message); }
+    try { state.lastFrame = (await uploadLocalFile(f, 'image')).localFilePath; renderKeyframePreviews(); }
+    catch (e) { showToast(e.message); }
   });
 
   function renderRefLists() {
@@ -782,10 +1107,7 @@ export function renderWebUiHtml(): string {
         '<div class="ref-meta"><div class="tag">&lt;Picture ' + (i + 1) + '&gt;</div><div class="name"></div></div>' +
         '<button class="btn sm danger" type="button">移除</button>';
       row.querySelector('.name').textContent = item.name;
-      row.querySelector('button').addEventListener('click', function () {
-        state.refImages.splice(i, 1);
-        renderRefLists();
-      });
+      row.querySelector('button').addEventListener('click', function () { state.refImages.splice(i, 1); renderRefLists(); });
       imgBox.appendChild(row);
     });
 
@@ -799,11 +1121,23 @@ export function renderWebUiHtml(): string {
         '<div class="ref-meta"><div class="tag">&lt;Audio ' + (i + 1) + '&gt;</div><div class="name"></div></div>' +
         '<button class="btn sm danger" type="button">移除</button>';
       row.querySelector('.name').textContent = item.name;
-      row.querySelector('button').addEventListener('click', function () {
-        state.refAudios.splice(i, 1);
-        renderRefLists();
-      });
+      row.querySelector('button').addEventListener('click', function () { state.refAudios.splice(i, 1); renderRefLists(); });
       audBox.appendChild(row);
+    });
+  }
+  function renderImgEditRefs() {
+    var box = $('imgEditRefsList');
+    box.innerHTML = '';
+    state.imgEditRefs.forEach(function (item, i) {
+      var row = document.createElement('div');
+      row.className = 'ref-item';
+      row.innerHTML =
+        '<img src="' + filePreviewUrl(item.path) + '" alt="" />' +
+        '<div class="ref-meta"><div class="tag">参考图 ' + (i + 1) + '</div><div class="name"></div></div>' +
+        '<button class="btn sm danger" type="button">移除</button>';
+      row.querySelector('.name').textContent = item.name;
+      row.querySelector('button').addEventListener('click', function () { state.imgEditRefs.splice(i, 1); renderImgEditRefs(); });
+      box.appendChild(row);
     });
   }
 
@@ -815,37 +1149,42 @@ export function renderWebUiHtml(): string {
     if (state.refAudios.length >= 3) { showToast('参考音频最多 3 段'); return; }
     $('refAudioInput').click();
   });
-
+  $('addImgEditRefBtn').addEventListener('click', function () {
+    if (state.imgEditRefs.length >= 5) { showToast('图生图参考最多 5 张'); return; }
+    $('imgEditRefInput').click();
+  });
   $('refImageInput').addEventListener('change', async function (ev) {
-    var files = Array.from(ev.target.files || []);
-    ev.target.value = '';
+    var files = Array.from(ev.target.files || []); ev.target.value = '';
     for (var i = 0; i < files.length; i++) {
-      if (state.refImages.length >= 5) { showToast('已达上限（最多 5 张参考图）'); break; }
-      try {
-        var up = await uploadLocalFile(files[i], 'image');
-        state.refImages.push({ path: up.localFilePath, name: files[i].name });
-      } catch (e) { showToast(e.message); }
+      if (state.refImages.length >= 5) break;
+      try { state.refImages.push({ path: (await uploadLocalFile(files[i], 'image')).localFilePath, name: files[i].name }); }
+      catch (e) { showToast(e.message); }
     }
     renderRefLists();
   });
-
   $('refAudioInput').addEventListener('change', async function (ev) {
-    var files = Array.from(ev.target.files || []);
-    ev.target.value = '';
+    var files = Array.from(ev.target.files || []); ev.target.value = '';
     for (var i = 0; i < files.length; i++) {
-      if (state.refAudios.length >= 3) { showToast('已达上限（最多 3 段参考音频）'); break; }
-      try {
-        var up = await uploadLocalFile(files[i], 'audio');
-        state.refAudios.push({ path: up.localFilePath, name: files[i].name });
-      } catch (e) { showToast(e.message); }
+      if (state.refAudios.length >= 3) break;
+      try { state.refAudios.push({ path: (await uploadLocalFile(files[i], 'audio')).localFilePath, name: files[i].name }); }
+      catch (e) { showToast(e.message); }
     }
     renderRefLists();
+  });
+  $('imgEditRefInput').addEventListener('change', async function (ev) {
+    var files = Array.from(ev.target.files || []); ev.target.value = '';
+    for (var i = 0; i < files.length; i++) {
+      if (state.imgEditRefs.length >= 5) break;
+      try { state.imgEditRefs.push({ path: (await uploadLocalFile(files[i], 'image')).localFilePath, name: files[i].name }); }
+      catch (e) { showToast(e.message); }
+    }
+    renderImgEditRefs();
   });
 
   // Submit video task
   $('submitVideoBtn').addEventListener('click', async function () {
     var prompt = $('videoPrompt').value.trim();
-    if (!prompt) { showToast('请先输入提示词'); return; }
+    if (!prompt) { showToast('请先输入视频提示词'); return; }
     var sel = $('videoModelSelect').value;
     var model = sel === '__custom__' ? $('videoModelCustom').value.trim() : sel;
     var seedRaw = $('videoSeed').value.trim();
@@ -873,7 +1212,7 @@ export function renderWebUiHtml(): string {
       });
       upsertTaskLocal(res.task);
       renderTasks();
-      showToast('已加入生成队列');
+      showToast('已加入免费视频生成队列');
     } catch (e) {
       showToast(e.message);
     } finally {
@@ -881,21 +1220,31 @@ export function renderWebUiHtml(): string {
     }
   });
 
-  // Submit free first-frame image generation
+  // Submit Agnes image generation (text-to-image / image-to-image)
   $('submitImageBtn').addEventListener('click', async function () {
     var prompt = $('imagePrompt').value.trim();
-    if (!prompt) { showToast('请先输入首帧图提示词'); return; }
+    if (!prompt) { showToast('请先输入生图提示词'); return; }
+    if (state.imgMode === 'edit' && state.imgEditRefs.length === 0) {
+      showToast('图生图模式请至少上传 1 张参考原图');
+      return;
+    }
+    var sel = $('imageModelSelect').value;
+    var model = sel === '__custom__' ? $('imageModelCustom').value.trim() : sel;
     var btn = $('submitImageBtn');
     btn.disabled = true;
-    btn.textContent = '生成中…';
+    btn.textContent = '生图中…';
     try {
       var res = await apiFetch('/api/images/generate', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          mode: state.imgMode,
           prompt: prompt,
+          model: model || 'agnes-image-2.5-flash',
           size: $('imageSize').value,
-          count: Number($('imageCount').value) || 1
+          aspectRatio: state.imgRatio,
+          count: Number($('imageCount').value) || 1,
+          referenceImages: state.imgMode === 'edit' ? state.imgEditRefs.map(function (x) { return x.path; }) : undefined
         })
       });
       (res.images || []).forEach(function (img) {
@@ -903,73 +1252,147 @@ export function renderWebUiHtml(): string {
           state.images.unshift(img);
         }
       });
+      switchGallery('image');
       renderImages();
-      showToast('首帧图生成成功，可一键填入视频表单');
+      showToast('图片生成完成，已保存至本地并显示在右侧画廊');
     } catch (e) {
       showToast(e.message);
     } finally {
       btn.disabled = false;
-      btn.textContent = '✨ 免费生成首帧图';
+      btn.textContent = '🎨 免费生成图片';
     }
   });
 
-  function switchToVideoTab() {
-    document.querySelectorAll('.tab-btn').forEach(function (b) {
-      b.classList.toggle('active', b.getAttribute('data-tab') === 'video');
-    });
-    $('tabVideo').classList.remove('hidden');
-    $('tabImage').classList.add('hidden');
+  function sendImageToVideo(img, slot) {
+    if (slot === 'first') {
+      state.firstFrame = img.localFilePath;
+      setMode('keyframe');
+      renderKeyframePreviews();
+      switchStudioTab('video');
+      showToast('已设为视频首帧');
+    } else if (slot === 'last') {
+      state.lastFrame = img.localFilePath;
+      setMode('keyframe');
+      renderKeyframePreviews();
+      switchStudioTab('video');
+      showToast('已设为视频尾帧');
+    } else if (slot === 'ref') {
+      if (state.refImages.length >= 5) { showToast('视频参考图最多 5 张'); return; }
+      state.refImages.push({ path: img.localFilePath, name: img.localFileName });
+      setMode('reference');
+      renderRefLists();
+      switchStudioTab('video');
+      showToast('已加入视频参考图');
+    }
+  }
+
+  function sendImageToEdit(img) {
+    if (state.imgEditRefs.length >= 5) { showToast('图生图参考最多 5 张'); return; }
+    state.imgEditRefs.push({ path: img.localFilePath, name: img.localFileName });
+    setImgMode('edit');
+    renderImgEditRefs();
+    switchStudioTab('image');
+    showToast('已加入图生图参考原图');
+  }
+
+  function refillImageForm(img) {
+    $('imagePrompt').value = img.prompt || '';
+    setImgMode(img.mode === 'edit' ? 'edit' : 'text');
+    if (img.aspectRatio) setImgRatio(img.aspectRatio);
+    var opts = Array.from($('imageModelSelect').options).map(function (o) { return o.value; });
+    if (opts.indexOf(img.model) >= 0) {
+      $('imageModelSelect').value = img.model;
+      $('imageModelCustom').classList.add('hidden');
+    } else if (img.model && img.model !== 'ffmpeg-tail-frame') {
+      $('imageModelSelect').value = '__custom__';
+      $('imageModelCustom').value = img.model;
+      $('imageModelCustom').classList.remove('hidden');
+    }
+    var sizeOpts = Array.from($('imageSize').options).map(function (o) { return o.value; });
+    if (sizeOpts.indexOf(img.size) >= 0) $('imageSize').value = img.size;
+    state.imgEditRefs = (img.referenceImages || []).map(function (p, idx) { return { path: p, name: '参考图 ' + (idx + 1) }; });
+    renderImgEditRefs();
+    switchStudioTab('image');
+    showToast('已回填该图片参数');
   }
 
   function renderImages() {
-    var grid = $('imageGallery');
+    var filter = $('statusFilter').value;
+    var keyword = $('searchInput').value.trim().toLowerCase();
+    var list = state.images.filter(function (img) {
+      if (filter === 'favorite' && !img.favorite) return false;
+      if (keyword && (img.prompt || '').toLowerCase().indexOf(keyword) < 0) return false;
+      return true;
+    });
+
+    $('imageGalleryCount').textContent = String(state.images.length);
+    var grid = $('imageGalleryGrid');
     grid.innerHTML = '';
-    if (!state.images.length) {
-      grid.innerHTML = '<div style="grid-column:1/-1;color:var(--text-3);font-size:12px;text-align:center;padding:16px;">暂无帧图，生成或提取尾帧后会出现在这里</div>';
+    if (!list.length) {
+      grid.innerHTML = '<div class="empty-state" style="grid-column:1/-1;">暂无图片作品。<br/>切换到左侧「🖼 生成图片」输入提示词即可调用 Agnes 免费生图！</div>';
       return;
     }
-    state.images.forEach(function (img) {
+
+    list.forEach(function (img) {
       var card = document.createElement('div');
-      card.className = 'img-card';
+      card.className = 'media-card';
+      var modeLabel = img.model === 'ffmpeg-tail-frame' ? '尾帧' : (img.mode === 'edit' ? '图生图' : '文生图');
       card.innerHTML =
-        '<img src="' + apiUrl('/api/media/image/' + encodeURIComponent(img.id)) + '" alt="" />' +
-        '<div class="img-card-actions">' +
-          '<button class="btn sm primary" data-act="first" type="button">设为首帧</button>' +
-          '<button class="btn sm" data-act="last" type="button">设为尾帧</button>' +
-          '<button class="btn sm" data-act="ref" type="button">+参考</button>' +
-          '<button class="btn sm danger" data-act="del" type="button">删</button>' +
+        '<div class="media-thumb">' +
+          '<img src="' + apiUrl('/api/media/image/' + encodeURIComponent(img.id)) + '" alt="" loading="lazy" />' +
+          '<div class="media-badges">' +
+            '<span class="vbadge">' + modeLabel + '</span>' +
+            '<span class="vbadge ok">' + (img.size || '') + (img.aspectRatio ? (' · ' + img.aspectRatio) : '') + '</span>' +
+          '</div>' +
+        '</div>' +
+        '<div class="media-body">' +
+          '<div class="media-prompt"></div>' +
+          '<div class="media-sub"><span>' + fmtTime(img.createdAt) + '</span><span>' + fmtBytes(img.fileSizeBytes) + '</span></div>' +
+          '<div class="media-actions"></div>' +
         '</div>';
-      card.querySelector('[data-act="first"]').addEventListener('click', function () {
-        state.firstFrame = img.localFilePath;
-        setMode('keyframe');
-        renderKeyframePreviews();
-        switchToVideoTab();
-        showToast('已设为视频首帧');
+      card.querySelector('.media-prompt').textContent = img.prompt;
+      card.querySelector('.media-thumb').addEventListener('click', function () { openImageLightbox(img); });
+
+      var acts = card.querySelector('.media-actions');
+      function addBtn(text, cls, fn) {
+        var b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'btn sm ' + (cls || '');
+        b.textContent = text;
+        b.addEventListener('click', fn);
+        acts.appendChild(b);
+      }
+      addBtn('转首帧', 'primary', function () { sendImageToVideo(img, 'first'); });
+      addBtn('转尾帧', '', function () { sendImageToVideo(img, 'last'); });
+      addBtn('再编辑', '', function () { sendImageToEdit(img); });
+      addBtn('重画', '', function () { refillImageForm(img); });
+      addBtn('目录', '', async function () {
+        try { await apiFetch('/api/images/' + encodeURIComponent(img.id) + '/open-folder', { method: 'POST' }); }
+        catch (e) { showToast(e.message); }
       });
-      card.querySelector('[data-act="last"]').addEventListener('click', function () {
-        state.lastFrame = img.localFilePath;
-        setMode('keyframe');
-        renderKeyframePreviews();
-        switchToVideoTab();
-        showToast('已设为视频尾帧');
+      addBtn(img.favorite ? '★' : '☆', '', async function () {
+        try {
+          var res = await apiFetch('/api/images/' + encodeURIComponent(img.id) + '/favorite', { method: 'POST' });
+          upsertImageLocal(res.image);
+          renderImages();
+        } catch (e) { showToast(e.message); }
       });
-      card.querySelector('[data-act="ref"]').addEventListener('click', function () {
-        if (state.refImages.length >= 5) { showToast('参考图最多 5 张'); return; }
-        state.refImages.push({ path: img.localFilePath, name: img.localFileName });
-        setMode('reference');
-        renderRefLists();
-        switchToVideoTab();
-        showToast('已加入参考图列表');
-      });
-      card.querySelector('[data-act="del"]').addEventListener('click', async function () {
+      addBtn('删', 'danger', async function () {
         try {
           await apiFetch('/api/images/' + encodeURIComponent(img.id) + '?removeFile=1', { method: 'DELETE' });
           state.images = state.images.filter(function (x) { return x.id !== img.id; });
           renderImages();
         } catch (e) { showToast(e.message); }
       });
+
       grid.appendChild(card);
     });
+  }
+
+  function upsertImageLocal(img) {
+    var idx = state.images.findIndex(function (x) { return x.id === img.id; });
+    if (idx >= 0) state.images[idx] = img;
+    else state.images.unshift(img);
   }
 
   function refillFormFromTask(task) {
@@ -994,8 +1417,8 @@ export function renderWebUiHtml(): string {
     state.refImages = (task.referenceImages || []).map(function (p, idx) { return { path: p, name: '参考图 ' + (idx + 1) }; });
     state.refAudios = (task.referenceAudios || []).map(function (p, idx) { return { path: p, name: '参考音 ' + (idx + 1) }; });
     renderRefLists();
-    switchToVideoTab();
-    showToast('已回填该视频参数，可直接修改或点击生成');
+    switchStudioTab('video');
+    showToast('已回填该视频参数');
   }
 
   async function extractTailAndContinue(taskId) {
@@ -1003,21 +1426,16 @@ export function renderWebUiHtml(): string {
       showToast('正在提取尾帧…');
       var res = await apiFetch('/api/tasks/' + encodeURIComponent(taskId) + '/extract-tail', { method: 'POST' });
       if (res.image) {
-        if (!state.images.some(function (x) { return x.id === res.image.id; })) {
-          state.images.unshift(res.image);
-          renderImages();
-        }
-        state.firstFrame = res.image.localFilePath;
-        state.lastFrame = '';
-        setMode('keyframe');
-        renderKeyframePreviews();
-        switchToVideoTab();
+        upsertImageLocal(res.image);
+        renderImages();
+        sendImageToVideo(res.image, 'first');
         closeLightbox();
-        showToast('尾帧已提取并填入首帧，可直接输入下一镜提示词！');
+        showToast('尾帧已提取并设为首帧，可直接输入下一镜提示词！');
       }
     } catch (e) { showToast(e.message); }
   }
 
+  // Lightboxes
   function openLightbox(task) {
     if (!task || !task.localFilePath) return;
     state.lightboxTaskId = task.id;
@@ -1030,7 +1448,6 @@ export function renderWebUiHtml(): string {
     $('lbTailBtn').classList.toggle('hidden', !(state.settings && state.settings.ffmpegAvailable));
     $('lightboxBackdrop').classList.add('open');
   }
-
   function closeLightbox() {
     $('lightboxBackdrop').classList.remove('open');
     $('lightboxVideo').pause();
@@ -1038,18 +1455,13 @@ export function renderWebUiHtml(): string {
     $('lightboxVideo').load();
     state.lightboxTaskId = null;
   }
-
   $('lbCloseBtn').addEventListener('click', closeLightbox);
-  $('lightboxBackdrop').addEventListener('click', function (ev) {
-    if (ev.target === $('lightboxBackdrop')) closeLightbox();
-  });
+  $('lightboxBackdrop').addEventListener('click', function (ev) { if (ev.target === $('lightboxBackdrop')) closeLightbox(); });
   $('lbRegenBtn').addEventListener('click', function () {
     var t = state.tasks.find(function (x) { return x.id === state.lightboxTaskId; });
     if (t) { closeLightbox(); refillFormFromTask(t); }
   });
-  $('lbTailBtn').addEventListener('click', function () {
-    if (state.lightboxTaskId) void extractTailAndContinue(state.lightboxTaskId);
-  });
+  $('lbTailBtn').addEventListener('click', function () { if (state.lightboxTaskId) void extractTailAndContinue(state.lightboxTaskId); });
   $('lbFolderBtn').addEventListener('click', async function () {
     if (!state.lightboxTaskId) return;
     try { await apiFetch('/api/tasks/' + encodeURIComponent(state.lightboxTaskId) + '/open-folder', { method: 'POST' }); }
@@ -1060,6 +1472,47 @@ export function renderWebUiHtml(): string {
     if (t && t.localFilePath) {
       try { await navigator.clipboard.writeText(t.localFilePath); showToast('已复制本地路径'); }
       catch { showToast(t.localFilePath); }
+    }
+  });
+
+  function openImageLightbox(img) {
+    if (!img) return;
+    state.lightboxImageId = img.id;
+    $('imgLightboxImg').src = apiUrl('/api/media/image/' + encodeURIComponent(img.id));
+    $('imgLightboxPrompt').textContent = img.prompt;
+    $('imgLightboxMeta').textContent =
+      img.model + ' · ' + (img.size || '') + (img.aspectRatio ? (' · ' + img.aspectRatio) : '') +
+      (img.fileSizeBytes ? (' · ' + fmtBytes(img.fileSizeBytes)) : '') + ' · ' + img.localFilePath;
+    $('imgLightboxBackdrop').classList.add('open');
+  }
+  function closeImageLightbox() {
+    $('imgLightboxBackdrop').classList.remove('open');
+    state.lightboxImageId = null;
+  }
+  $('ilbCloseBtn').addEventListener('click', closeImageLightbox);
+  $('imgLightboxBackdrop').addEventListener('click', function (ev) { if (ev.target === $('imgLightboxBackdrop')) closeImageLightbox(); });
+  $('ilbToFirstBtn').addEventListener('click', function () {
+    var img = state.images.find(function (x) { return x.id === state.lightboxImageId; });
+    if (img) { closeImageLightbox(); sendImageToVideo(img, 'first'); }
+  });
+  $('ilbToLastBtn').addEventListener('click', function () {
+    var img = state.images.find(function (x) { return x.id === state.lightboxImageId; });
+    if (img) { closeImageLightbox(); sendImageToVideo(img, 'last'); }
+  });
+  $('ilbToEditBtn').addEventListener('click', function () {
+    var img = state.images.find(function (x) { return x.id === state.lightboxImageId; });
+    if (img) { closeImageLightbox(); sendImageToEdit(img); }
+  });
+  $('ilbFolderBtn').addEventListener('click', async function () {
+    if (!state.lightboxImageId) return;
+    try { await apiFetch('/api/images/' + encodeURIComponent(state.lightboxImageId) + '/open-folder', { method: 'POST' }); }
+    catch (e) { showToast(e.message); }
+  });
+  $('ilbCopyPathBtn').addEventListener('click', async function () {
+    var img = state.images.find(function (x) { return x.id === state.lightboxImageId; });
+    if (img && img.localFilePath) {
+      try { await navigator.clipboard.writeText(img.localFilePath); showToast('已复制本地路径'); }
+      catch { showToast(img.localFilePath); }
     }
   });
 
@@ -1096,11 +1549,12 @@ export function renderWebUiHtml(): string {
       qList.appendChild(card);
     });
 
-    // Gallery
     var filter = $('statusFilter').value;
     var keyword = $('searchInput').value.trim().toLowerCase();
-    var finished = state.tasks.filter(function (t) {
-      if (activeStatuses[t.status]) return false;
+    var allFinished = state.tasks.filter(function (t) { return !activeStatuses[t.status]; });
+    $('videoGalleryCount').textContent = String(allFinished.length);
+
+    var finished = allFinished.filter(function (t) {
       if (filter === 'succeeded' && t.status !== 'succeeded') return false;
       if (filter === 'failed' && t.status !== 'failed' && t.status !== 'canceled') return false;
       if (filter === 'favorite' && !t.favorite) return false;
@@ -1108,8 +1562,7 @@ export function renderWebUiHtml(): string {
       return true;
     });
 
-    $('galleryCount').textContent = String(finished.length);
-    var grid = $('galleryGrid');
+    var grid = $('videoGalleryGrid');
     grid.innerHTML = '';
     if (!finished.length) {
       grid.innerHTML = '<div class="empty-state" style="grid-column:1/-1;">还没有已完成的视频。<br/>配置好 Agnes 免费 API Key 后，在左侧输入提示词即可免费生成！</div>';
@@ -1119,41 +1572,41 @@ export function renderWebUiHtml(): string {
     var canFfmpeg = Boolean(state.settings && state.settings.ffmpegAvailable);
     finished.forEach(function (t) {
       var card = document.createElement('div');
-      card.className = 'video-card';
+      card.className = 'media-card';
       var isOk = t.status === 'succeeded' && t.localFilePath;
       var modeLabel = t.mode === 'keyframe' ? '首尾帧' : (t.mode === 'reference' ? '参考' : '文生');
       var badgeCls = isOk ? 'ok' : 'err';
       var badgeText = isOk ? (t.seconds + 's · ' + t.aspectRatio) : (t.status === 'canceled' ? '已取消' : '失败');
 
       card.innerHTML =
-        '<div class="video-thumb">' +
+        '<div class="media-thumb">' +
           (isOk
             ? '<video muted loop preload="metadata" playsinline src="' + apiUrl('/api/media/video/' + encodeURIComponent(t.id)) + '"></video>'
             : '<div class="placeholder">' + (t.status === 'canceled' ? '任务已取消' : '生成失败，可点击重试') + '</div>') +
-          '<div class="video-badges">' +
+          '<div class="media-badges">' +
             '<span class="vbadge">' + modeLabel + '</span>' +
             '<span class="vbadge ' + badgeCls + '">' + badgeText + '</span>' +
           '</div>' +
         '</div>' +
-        '<div class="video-body">' +
-          '<div class="video-prompt"></div>' +
-          (t.error ? '<div class="video-err"></div>' : '') +
-          '<div class="video-sub"><span>' + fmtTime(t.createdAt) + '</span><span>' + (t.fileSizeBytes ? fmtBytes(t.fileSizeBytes) : t.model) + '</span></div>' +
-          '<div class="video-actions"></div>' +
+        '<div class="media-body">' +
+          '<div class="media-prompt"></div>' +
+          (t.error ? '<div class="media-err"></div>' : '') +
+          '<div class="media-sub"><span>' + fmtTime(t.createdAt) + '</span><span>' + (t.fileSizeBytes ? fmtBytes(t.fileSizeBytes) : t.model) + '</span></div>' +
+          '<div class="media-actions"></div>' +
         '</div>';
 
-      card.querySelector('.video-prompt').textContent = t.prompt;
-      if (t.error) card.querySelector('.video-err').textContent = t.error;
+      card.querySelector('.media-prompt').textContent = t.prompt;
+      if (t.error) card.querySelector('.media-err').textContent = t.error;
 
       if (isOk) {
-        var thumb = card.querySelector('.video-thumb');
+        var thumb = card.querySelector('.media-thumb');
         var vid = card.querySelector('video');
         thumb.addEventListener('mouseenter', function () { vid.play().catch(function () {}); });
         thumb.addEventListener('mouseleave', function () { vid.pause(); vid.currentTime = 0; });
         thumb.addEventListener('click', function () { openLightbox(t); });
       }
 
-      var acts = card.querySelector('.video-actions');
+      var acts = card.querySelector('.media-actions');
       function addBtn(text, cls, fn) {
         var b = document.createElement('button');
         b.type = 'button';
@@ -1193,10 +1646,99 @@ export function renderWebUiHtml(): string {
     });
   }
 
-  $('statusFilter').addEventListener('change', renderTasks);
-  $('searchInput').addEventListener('input', renderTasks);
+  $('statusFilter').addEventListener('change', function () {
+    if (state.activeGallery === 'video') renderTasks(); else renderImages();
+  });
+  $('searchInput').addEventListener('input', function () {
+    if (state.activeGallery === 'video') renderTasks(); else renderImages();
+  });
 
-  // Settings drawer
+  // Token Usage Rendering
+  function renderUsage() {
+    var u = state.usage || { totalCalls: 0, totalInputTokens: 0, totalOutputTokens: 0, totalTokens: 0, byModel: [], recent: [] };
+    $('topUsageTokens').textContent = fmtNum(u.totalTokens);
+    $('statCalls').textContent = fmtNum(u.totalCalls);
+    $('statTotal').textContent = fmtNum(u.totalTokens);
+    $('statIn').textContent = fmtNum(u.totalInputTokens);
+    $('statOut').textContent = fmtNum(u.totalOutputTokens);
+
+    var byEl = $('usageByModelList');
+    byEl.innerHTML = '';
+    if (!u.byModel || !u.byModel.length) {
+      byEl.innerHTML = '<div class="hint">暂无优化调用记录</div>';
+    } else {
+      u.byModel.forEach(function (m) {
+        var row = document.createElement('div');
+        row.className = 'key-row';
+        row.innerHTML =
+          '<div class="key-row-top"><strong></strong><span class="pill">' + m.calls + ' 次 · ' + fmtNum(m.totalTokens) + ' tokens</span></div>' +
+          '<div class="hint">输入 ' + fmtNum(m.inputTokens) + ' · 输出 ' + fmtNum(m.outputTokens) + '</div>';
+        row.querySelector('strong').textContent = m.provider + ' / ' + m.model;
+        byEl.appendChild(row);
+      });
+    }
+
+    var recEl = $('usageRecentList');
+    recEl.innerHTML = '';
+    if (!u.recent || !u.recent.length) {
+      recEl.innerHTML = '<div class="hint">点击「✨ 优化」后这里会显示每次 Token 明细</div>';
+    } else {
+      u.recent.forEach(function (r) {
+        var row = document.createElement('div');
+        row.className = 'key-row';
+        row.innerHTML =
+          '<div class="key-row-top">' +
+            '<span><span class="pill">' + (r.target === 'video' ? '视频' : '图片') + '</span> <strong class="mname"></strong></span>' +
+            '<span class="hint">' + fmtTime(r.timestamp) + '</span>' +
+          '</div>' +
+          '<div class="hint">输入 ' + fmtNum(r.inputTokens) + ' + 输出 ' + fmtNum(r.outputTokens) + ' = <strong>' + fmtNum(r.totalTokens) + '</strong> tokens' + (r.estimated ? '（估算）' : '（精确）') + '</div>' +
+          '<div class="hint prev" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis;"></div>';
+        row.querySelector('.mname').textContent = r.model;
+        row.querySelector('.prev').textContent = r.promptPreview || '';
+        recEl.appendChild(row);
+      });
+    }
+  }
+
+  // Drawers
+  function closeAllDrawers() {
+    $('drawerBackdrop').classList.remove('open');
+    $('settingsDrawer').classList.remove('open');
+    $('usageDrawer').classList.remove('open');
+  }
+  $('openSettingsBtn').addEventListener('click', function () {
+    closeAllDrawers();
+    $('drawerBackdrop').classList.add('open');
+    $('settingsDrawer').classList.add('open');
+  });
+  $('openUsageBtn').addEventListener('click', function () {
+    closeAllDrawers();
+    renderUsage();
+    $('drawerBackdrop').classList.add('open');
+    $('usageDrawer').classList.add('open');
+  });
+  $('closeSettingsBtn').addEventListener('click', closeAllDrawers);
+  $('closeUsageBtn').addEventListener('click', closeAllDrawers);
+  $('drawerBackdrop').addEventListener('click', closeAllDrawers);
+
+  $('resetUsageBtn').addEventListener('click', async function () {
+    try {
+      var res = await apiFetch('/api/llm/usage', { method: 'DELETE' });
+      state.usage = res.usage;
+      renderUsage();
+      showToast('已清空 Token 统计记录');
+    } catch (e) { showToast(e.message); }
+  });
+
+  $('refreshModelsBtn').addEventListener('click', async function () {
+    try {
+      state.llm = await apiFetch('/api/llm/models');
+      renderLlmSelectors();
+      showToast('已刷新 DSH 模型列表（' + (state.llm.models || []).length + ' 个）');
+    } catch (e) { showToast(e.message); }
+  });
+
+  // Settings rendering & actions
   function renderSettings() {
     var s = state.settings;
     if (!s) return;
@@ -1210,7 +1752,7 @@ export function renderWebUiHtml(): string {
       keyBadge.textContent = '使用环境变量 Key';
       keyBadge.className = 'pill';
     } else {
-      keyBadge.textContent = '未配置 Key (点右侧设置)';
+      keyBadge.textContent = '未配置 Key';
       keyBadge.className = 'pill warn';
     }
 
@@ -1221,7 +1763,7 @@ export function renderWebUiHtml(): string {
     $('setRpmSec').value = String(Math.round((s.rpmIntervalMs || 6000) / 1000));
     $('setPollSec').value = String(Math.round((s.pollIntervalMs || 4000) / 1000));
     $('envKeyHint').textContent = s.hasEnvKeyFallback
-      ? '✓ 已检测到环境变量 AGNES_API_KEY（Key 池为空时自动兜底使用）'
+      ? '✓ 已检测到环境变量 AGNES_API_KEY（Key 池为空时自动兜底）'
       : '提示：可在 platform.agnes-ai.cn 免费申请 API Key';
 
     var list = $('keyList');
@@ -1260,23 +1802,12 @@ export function renderWebUiHtml(): string {
       });
       list.appendChild(row);
     });
+    renderLlmSelectors();
   }
 
-  function openDrawer() {
-    $('drawerBackdrop').classList.add('open');
-    $('settingsDrawer').classList.add('open');
-  }
-  function closeDrawer() {
-    $('drawerBackdrop').classList.remove('open');
-    $('settingsDrawer').classList.remove('open');
-  }
-  $('openSettingsBtn').addEventListener('click', openDrawer);
-  $('closeSettingsBtn').addEventListener('click', closeDrawer);
-  $('drawerBackdrop').addEventListener('click', closeDrawer);
   $('setRegion').addEventListener('change', function () {
     $('customUrlField').classList.toggle('hidden', $('setRegion').value !== 'custom');
   });
-
   $('addKeyBtn').addEventListener('click', async function () {
     var keyVal = $('newKeyValue').value.trim();
     var labelVal = $('newKeyLabel').value.trim();
@@ -1294,7 +1825,6 @@ export function renderWebUiHtml(): string {
       showToast('已添加到 Key 池');
     } catch (e) { showToast(e.message); }
   });
-
   $('testConnBtn').addEventListener('click', async function () {
     var resEl = $('testConnResult');
     resEl.textContent = '测试中…';
@@ -1305,13 +1835,11 @@ export function renderWebUiHtml(): string {
         body: JSON.stringify({ rawKey: $('newKeyValue').value.trim() || undefined })
       });
       resEl.textContent = (res.ok ? '✓ ' : '✗ ') + res.message;
-    } catch (e) {
-      resEl.textContent = '✗ ' + e.message;
-    }
+    } catch (e) { resEl.textContent = '✗ ' + e.message; }
   });
-
   $('saveSettingsBtn').addEventListener('click', async function () {
     try {
+      var chosen = parseModelVal($('setOptModel').value);
       var res = await apiFetch('/api/settings', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -1320,13 +1848,15 @@ export function renderWebUiHtml(): string {
           customBaseUrl: $('setCustomBaseUrl').value.trim(),
           outputDir: $('setOutputDir').value.trim(),
           rpmIntervalMs: Math.max(0, Number($('setRpmSec').value) || 0) * 1000,
-          pollIntervalMs: Math.max(1, Number($('setPollSec').value) || 4) * 1000
+          pollIntervalMs: Math.max(1, Number($('setPollSec').value) || 4) * 1000,
+          optimizerProvider: chosen.provider || '',
+          optimizerModel: chosen.model || ''
         })
       });
       state.settings = res.settings;
       renderSettings();
       showToast('设置已保存');
-      closeDrawer();
+      closeAllDrawers();
     } catch (e) { showToast(e.message); }
   });
 
@@ -1334,10 +1864,7 @@ export function renderWebUiHtml(): string {
   function connectSse() {
     var es = new EventSource(apiUrl('/api/events'));
     es.addEventListener('task:updated', function (ev) {
-      try {
-        upsertTaskLocal(JSON.parse(ev.data));
-        renderTasks();
-      } catch {}
+      try { upsertTaskLocal(JSON.parse(ev.data)); renderTasks(); } catch {}
     });
     es.addEventListener('task:deleted', function (ev) {
       try {
@@ -1347,13 +1874,10 @@ export function renderWebUiHtml(): string {
       } catch {}
     });
     es.addEventListener('image:created', function (ev) {
-      try {
-        var img = JSON.parse(ev.data);
-        if (!state.images.some(function (x) { return x.id === img.id; })) {
-          state.images.unshift(img);
-          renderImages();
-        }
-      } catch {}
+      try { upsertImageLocal(JSON.parse(ev.data)); renderImages(); } catch {}
+    });
+    es.addEventListener('image:updated', function (ev) {
+      try { upsertImageLocal(JSON.parse(ev.data)); renderImages(); } catch {}
     });
     es.addEventListener('image:deleted', function (ev) {
       try {
@@ -1362,11 +1886,11 @@ export function renderWebUiHtml(): string {
         renderImages();
       } catch {}
     });
+    es.addEventListener('usage:updated', function (ev) {
+      try { state.usage = JSON.parse(ev.data); renderUsage(); } catch {}
+    });
     es.addEventListener('settings:updated', function (ev) {
-      try {
-        state.settings = JSON.parse(ev.data);
-        renderSettings();
-      } catch {}
+      try { state.settings = JSON.parse(ev.data); renderSettings(); } catch {}
     });
   }
 
@@ -1376,9 +1900,12 @@ export function renderWebUiHtml(): string {
       state.settings = data.settings;
       state.tasks = data.tasks || [];
       state.images = data.images || [];
+      state.llm = data.llm || { available: false, defaultModel: null, models: [] };
+      state.usage = data.usage || state.usage;
       renderSettings();
       renderTasks();
       renderImages();
+      renderUsage();
       connectSse();
     } catch (e) {
       showToast('初始化失败：' + e.message);

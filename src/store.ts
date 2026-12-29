@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { promisify } from 'node:util'
-import type { ImageAsset, PersistedHistory, VideoTask } from './types.js'
+import type { ImageAsset, LlmUsageRecord, LlmUsageSummary, PersistedHistory, VideoTask } from './types.js'
 
 const execFileAsync = promisify(execFile)
 
@@ -84,7 +84,7 @@ export class StudioStore {
     this.dataDir = path.resolve(dataDir)
     this.historyPath = path.join(this.dataDir, 'history.json')
     this.getOutputDir = getOutputDir
-    this.history = { version: 1, tasks: [], images: [] }
+    this.history = { version: 1, tasks: [], images: [], llmUsage: [] }
     this.load()
   }
 
@@ -101,9 +101,10 @@ export class StudioStore {
         version: 1,
         tasks: Array.isArray(parsed.tasks) ? parsed.tasks : [],
         images: Array.isArray(parsed.images) ? parsed.images : [],
+        llmUsage: Array.isArray(parsed.llmUsage) ? parsed.llmUsage : [],
       }
     } catch {
-      this.history = { version: 1, tasks: [], images: [] }
+      this.history = { version: 1, tasks: [], images: [], llmUsage: [] }
     }
   }
 
@@ -193,6 +194,66 @@ export class StudioStore {
     this.history.images = this.history.images.filter(i => i.id !== id)
     this.save()
     return true
+  }
+
+  toggleImageFavorite(id: string): ImageAsset | undefined {
+    const asset = this.getImage(id)
+    if (!asset) return undefined
+    asset.favorite = !asset.favorite
+    this.save()
+    return asset
+  }
+
+  recordLlmUsage(record: LlmUsageRecord): LlmUsageSummary {
+    const list = this.history.llmUsage ?? []
+    list.unshift(record)
+    this.history.llmUsage = list.slice(0, 500)
+    this.save()
+    return this.getLlmUsageSummary()
+  }
+
+  getLlmUsageSummary(limit = 50): LlmUsageSummary {
+    const records = this.history.llmUsage ?? []
+    let totalInputTokens = 0
+    let totalOutputTokens = 0
+    const byModelMap = new Map<
+      string,
+      { provider: string; model: string; calls: number; inputTokens: number; outputTokens: number; totalTokens: number }
+    >()
+
+    for (const r of records) {
+      totalInputTokens += r.inputTokens
+      totalOutputTokens += r.outputTokens
+      const key = `${r.provider}::${r.model}`
+      const cur = byModelMap.get(key) ?? {
+        provider: r.provider,
+        model: r.model,
+        calls: 0,
+        inputTokens: 0,
+        outputTokens: 0,
+        totalTokens: 0,
+      }
+      cur.calls += 1
+      cur.inputTokens += r.inputTokens
+      cur.outputTokens += r.outputTokens
+      cur.totalTokens += r.totalTokens
+      byModelMap.set(key, cur)
+    }
+
+    return {
+      totalCalls: records.length,
+      totalInputTokens,
+      totalOutputTokens,
+      totalTokens: totalInputTokens + totalOutputTokens,
+      byModel: [...byModelMap.values()].sort((a, b) => b.totalTokens - a.totalTokens),
+      recent: records.slice(0, limit),
+    }
+  }
+
+  resetLlmUsage(): LlmUsageSummary {
+    this.history.llmUsage = []
+    this.save()
+    return this.getLlmUsageSummary()
   }
 
   allocateVideoPath(taskId: string): { fullPath: string; fileName: string } {

@@ -3,9 +3,58 @@ import path from 'node:path'
 import { Readable } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { DEFAULT_IMAGE_MODEL, DEFAULT_VIDEO_MODEL, stripInvisibleChars } from './config.js'
-import type { AspectRatio, VideoGenerationInput } from './types.js'
+import type { AspectRatio, ImageAspectRatio, ImageGenerationInput, VideoGenerationInput } from './types.js'
 
 const VALID_ASPECTS = new Set<AspectRatio>(['16:9', '9:16', '1:1', '4:3', '3:4'])
+const VALID_IMAGE_ASPECTS = new Set<ImageAspectRatio>(['1:1', '16:9', '9:16', '4:3', '3:4', '3:2', '2:3', '21:9'])
+
+export interface ValidatedImageRequest {
+  model: string
+  prompt: string
+  size: string
+  n: number
+  aspect_ratio?: ImageAspectRatio
+  image?: string[]
+}
+
+export function validateAndBuildImagePayload(
+  input: ImageGenerationInput,
+  resolveMedia?: (ref: string) => string,
+): { payload: ValidatedImageRequest; mode: 'text' | 'edit'; cleanPrompt: string; aspectRatio?: ImageAspectRatio } {
+  const cleanPrompt = stripInvisibleChars(String(input.prompt ?? ''))
+  if (!cleanPrompt) {
+    throw new Error('生图提示词（Prompt）不能为空')
+  }
+
+  const refs = (input.referenceImages ?? []).map(s => s.trim()).filter(Boolean)
+  const mode: 'text' | 'edit' = input.mode === 'edit' || refs.length > 0 ? 'edit' : 'text'
+  if (mode === 'edit' && refs.length === 0) {
+    throw new Error('图生图/编辑模式至少需要上传 1 张参考图')
+  }
+  if (refs.length > 5) {
+    throw new Error('图生图参考图片最多支持 5 张')
+  }
+
+  const model = (input.model ?? DEFAULT_IMAGE_MODEL).trim() || DEFAULT_IMAGE_MODEL
+  const size = (input.size ?? '2K').trim() || '2K'
+  const n = Math.min(4, Math.max(1, Math.round(input.count ?? 1)))
+  const aspectRatio = input.aspectRatio && VALID_IMAGE_ASPECTS.has(input.aspectRatio) ? input.aspectRatio : undefined
+
+  const payload: ValidatedImageRequest = {
+    model,
+    prompt: cleanPrompt,
+    size,
+    n,
+  }
+  if (aspectRatio) {
+    payload.aspect_ratio = aspectRatio
+  }
+  if (refs.length > 0) {
+    payload.image = refs.map(ref => (resolveMedia ? resolveMedia(ref) : ref))
+  }
+
+  return { payload, mode, cleanPrompt, aspectRatio }
+}
 
 export class AgnesApiError extends Error {
   readonly statusCode: number
@@ -368,20 +417,13 @@ export class AgnesClient {
   async generateImages(
     baseUrl: string,
     apiKey: string,
-    opts: { prompt: string; model?: string; size?: string; count?: number },
+    opts: ImageGenerationInput,
+    resolveMedia?: (ref: string) => string,
     signal?: AbortSignal,
   ): Promise<GeneratedImageItem[]> {
-    const cleanPrompt = stripInvisibleChars(opts.prompt)
-    if (!cleanPrompt) throw new Error('生图提示词不能为空')
+    const { payload } = validateAndBuildImagePayload(opts, resolveMedia)
 
     const url = `${baseUrl.replace(/\/+$/, '')}/images/generations`
-    const payload = {
-      model: opts.model?.trim() || DEFAULT_IMAGE_MODEL,
-      prompt: cleanPrompt,
-      size: opts.size?.trim() || '1024x576',
-      n: Math.min(4, Math.max(1, Math.round(opts.count ?? 1))),
-    }
-
     const res = await this.fetchImpl(url, {
       method: 'POST',
       headers: {
@@ -395,7 +437,7 @@ export class AgnesClient {
     const json = await this.readJsonSafe(res)
     if (!res.ok) {
       throw new AgnesApiError(
-        extractErrorMessage(json, `首帧生图失败 (HTTP ${res.status})`),
+        extractErrorMessage(json, `生图失败 (HTTP ${res.status})`),
         { statusCode: res.status },
       )
     }

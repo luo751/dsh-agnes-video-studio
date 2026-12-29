@@ -82,6 +82,8 @@ export function createDefaultSettings(overrides?: Partial<StudioSettings>): Stud
     pollIntervalMs: overrides?.pollIntervalMs ?? 4000,
     maxPollDurationMs: overrides?.maxPollDurationMs ?? 10 * 60 * 1000,
     maxRetries: overrides?.maxRetries ?? 3,
+    optimizerProvider: overrides?.optimizerProvider ?? '',
+    optimizerModel: overrides?.optimizerModel ?? '',
     standalone: overrides?.standalone ?? false,
     standalonePort: overrides?.standalonePort ?? 18923,
   }
@@ -184,6 +186,8 @@ export class ConfigManager {
       pollIntervalMs,
       maxPollDurationMs,
       maxRetries,
+      optimizerProvider: typeof raw.optimizerProvider === 'string' ? raw.optimizerProvider.trim() : '',
+      optimizerModel: typeof raw.optimizerModel === 'string' ? raw.optimizerModel.trim() : '',
       standalone: Boolean(raw.standalone),
       standalonePort:
         typeof raw.standalonePort === 'number' && raw.standalonePort > 0 && raw.standalonePort < 65536
@@ -236,6 +240,8 @@ export class ConfigManager {
     rpmIntervalMs?: number
     pollIntervalMs?: number
     maxRetries?: number
+    optimizerProvider?: string
+    optimizerModel?: string
   }): StudioSettings {
     if (patch.region === 'custom' && patch.customBaseUrl !== undefined) {
       normalizeBaseUrl(patch.customBaseUrl)
@@ -335,6 +341,8 @@ export class ConfigManager {
       pollIntervalMs: this.settings.pollIntervalMs,
       maxPollDurationMs: this.settings.maxPollDurationMs,
       maxRetries: this.settings.maxRetries,
+      optimizerProvider: this.settings.optimizerProvider,
+      optimizerModel: this.settings.optimizerModel,
       ffmpegAvailable,
     }
   }
