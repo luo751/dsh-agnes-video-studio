@@ -1,0 +1,6 @@
+# DeepSeek Harness (DSH) bundle patch for dsh-agnes-video-studio
+# Host plugin entry is ./dist/index.js; embedded browser panel is declared by package.json dsh.client.
+# Strictly 0-token overhead: registers NO LLM tools and NO system prompt sections.
+- insert:
+    - id: dsh-agnes-video-studio
+      name: dsh-agnes-video-studio

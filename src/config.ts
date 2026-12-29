@@ -1,0 +1,341 @@
+import { randomUUID } from 'node:crypto'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import type {
+  AgnesRegion,
+  AspectRatio,
+  KeyEntry,
+  MaskedKeyEntry,
+  PublicStudioSettings,
+  StudioSettings,
+} from './types.js'
+
+export const AGNES_REGION_URLS: Record<'cn' | 'global', string> = {
+  cn: 'https://apihub.agnes-ai.cn/v1',
+  global: 'https://apihub.agnes-ai.com/v1',
+}
+
+export const DEFAULT_VIDEO_MODEL = 'agnes-video-2.5-flash'
+export const DEFAULT_IMAGE_MODEL = 'agnes-image-2.5-flash'
+
+const VALID_ASPECT_RATIOS = new Set<AspectRatio>(['16:9', '9:16', '1:1', '4:3', '3:4'])
+
+/**
+ * Strips invisible Unicode format/BiDi control characters (zero-width spaces,
+ * RTL/LTR overrides, tag chars) to neutralize hidden prompt-injection payloads.
+ */
+export function stripInvisibleChars(input: string): string {
+  return input
+    .replace(/[\u200B-\u200F\u202A-\u202E\u2060-\u206F\uFEFF]/g, '')
+    .replace(/\uDB40[\uDC00-\uDC7F]/g, '')
+    .trim()
+}
+
+export function maskApiKey(key: string): string {
+  const clean = key.trim()
+  if (!clean) return ''
+  if (clean.length <= 8) return `${clean.slice(0, 2)}****`
+  return `${clean.slice(0, 5)}****${clean.slice(-4)}`
+}
+
+export function normalizeBaseUrl(raw: string): string {
+  const trimmed = raw.trim().replace(/\/+$/, '')
+  if (!trimmed) return AGNES_REGION_URLS.cn
+  if (!/^https?:\/\//i.test(trimmed)) {
+    throw new Error('Base URL 必须以 http:// 或 https:// 开头')
+  }
+  return trimmed
+}
+
+export function resolveBaseUrl(settings: Pick<StudioSettings, 'region' | 'customBaseUrl'>): string {
+  if (settings.region === 'custom' && settings.customBaseUrl.trim()) {
+    return normalizeBaseUrl(settings.customBaseUrl)
+  }
+  if (settings.region === 'global') {
+    return AGNES_REGION_URLS.global
+  }
+  return AGNES_REGION_URLS.cn
+}
+
+export function resolveDefaultDataDir(): string {
+  return path.join(os.homedir(), '.dsh', 'agnes-video-studio')
+}
+
+export function resolveDefaultOutputDir(): string {
+  return path.resolve(process.cwd(), 'agnes-videos')
+}
+
+export function createDefaultSettings(overrides?: Partial<StudioSettings>): StudioSettings {
+  const envBase = process.env.AGNES_BASE_URL?.trim()
+  const region: AgnesRegion = overrides?.region ?? (envBase ? 'custom' : 'cn')
+  return {
+    region,
+    customBaseUrl: overrides?.customBaseUrl ?? envBase ?? '',
+    keys: overrides?.keys ?? [],
+    outputDir: overrides?.outputDir ?? resolveDefaultOutputDir(),
+    defaultModel: overrides?.defaultModel ?? DEFAULT_VIDEO_MODEL,
+    defaultImageModel: overrides?.defaultImageModel ?? DEFAULT_IMAGE_MODEL,
+    defaultSeconds: overrides?.defaultSeconds ?? 5,
+    defaultAspectRatio: overrides?.defaultAspectRatio ?? '16:9',
+    rpmIntervalMs: overrides?.rpmIntervalMs ?? 6000,
+    pollIntervalMs: overrides?.pollIntervalMs ?? 4000,
+    maxPollDurationMs: overrides?.maxPollDurationMs ?? 10 * 60 * 1000,
+    maxRetries: overrides?.maxRetries ?? 3,
+    standalone: overrides?.standalone ?? false,
+    standalonePort: overrides?.standalonePort ?? 18923,
+  }
+}
+
+export class ConfigManager {
+  readonly dataDir: string
+  readonly configPath: string
+  private settings: StudioSettings
+
+  constructor(options?: { dataDir?: string; initial?: Partial<StudioSettings> }) {
+    this.dataDir = path.resolve(options?.dataDir ?? resolveDefaultDataDir())
+    this.configPath = path.join(this.dataDir, 'config.json')
+    this.settings = createDefaultSettings(options?.initial)
+    this.loadFromDisk()
+  }
+
+  private loadFromDisk(): void {
+    try {
+      if (!fs.existsSync(this.configPath)) return
+      const raw = fs.readFileSync(this.configPath, 'utf8')
+      const parsed = JSON.parse(raw) as Partial<StudioSettings>
+      this.settings = this.sanitizeSettings({ ...this.settings, ...parsed })
+    } catch {
+      // Keep default settings if disk config is missing or corrupted
+    }
+  }
+
+  private saveToDisk(): void {
+    fs.mkdirSync(this.dataDir, { recursive: true })
+    const tmpPath = `${this.configPath}.${process.pid}.tmp`
+    fs.writeFileSync(tmpPath, JSON.stringify(this.settings, null, 2), { encoding: 'utf8', mode: 0o600 })
+    fs.renameSync(tmpPath, this.configPath)
+  }
+
+  private sanitizeSettings(raw: Partial<StudioSettings>): StudioSettings {
+    const base = createDefaultSettings()
+    const region: AgnesRegion =
+      raw.region === 'cn' || raw.region === 'global' || raw.region === 'custom' ? raw.region : base.region
+    const customBaseUrl = typeof raw.customBaseUrl === 'string' ? raw.customBaseUrl.trim() : base.customBaseUrl
+    const defaultAspectRatio: AspectRatio =
+      typeof raw.defaultAspectRatio === 'string' && VALID_ASPECT_RATIOS.has(raw.defaultAspectRatio as AspectRatio)
+        ? (raw.defaultAspectRatio as AspectRatio)
+        : base.defaultAspectRatio
+    const defaultSeconds =
+      typeof raw.defaultSeconds === 'number' && Number.isFinite(raw.defaultSeconds)
+        ? Math.min(12, Math.max(4, Math.round(raw.defaultSeconds)))
+        : base.defaultSeconds
+    const rpmIntervalMs =
+      typeof raw.rpmIntervalMs === 'number' && Number.isFinite(raw.rpmIntervalMs)
+        ? Math.min(120_000, Math.max(0, Math.round(raw.rpmIntervalMs)))
+        : base.rpmIntervalMs
+    const pollIntervalMs =
+      typeof raw.pollIntervalMs === 'number' && Number.isFinite(raw.pollIntervalMs)
+        ? Math.min(30_000, Math.max(1000, Math.round(raw.pollIntervalMs)))
+        : base.pollIntervalMs
+    const maxPollDurationMs =
+      typeof raw.maxPollDurationMs === 'number' && Number.isFinite(raw.maxPollDurationMs)
+        ? Math.min(30 * 60 * 1000, Math.max(30_000, Math.round(raw.maxPollDurationMs)))
+        : base.maxPollDurationMs
+    const maxRetries =
+      typeof raw.maxRetries === 'number' && Number.isFinite(raw.maxRetries)
+        ? Math.min(8, Math.max(0, Math.round(raw.maxRetries)))
+        : base.maxRetries
+
+    const keys: KeyEntry[] = Array.isArray(raw.keys)
+      ? raw.keys
+          .filter((item): item is KeyEntry => Boolean(item && typeof item.key === 'string' && item.key.trim()))
+          .map((item, idx) => ({
+            id: typeof item.id === 'string' && item.id.trim() ? item.id.trim() : randomUUID(),
+            label: typeof item.label === 'string' && item.label.trim() ? item.label.trim() : `Key ${idx + 1}`,
+            key: item.key.trim(),
+            enabled: item.enabled !== false,
+            cooldownUntil: typeof item.cooldownUntil === 'number' ? item.cooldownUntil : undefined,
+            lastError: typeof item.lastError === 'string' ? item.lastError : undefined,
+            successCount: typeof item.successCount === 'number' ? item.successCount : 0,
+            failCount: typeof item.failCount === 'number' ? item.failCount : 0,
+          }))
+      : []
+
+    return {
+      region,
+      customBaseUrl,
+      keys,
+      outputDir:
+        typeof raw.outputDir === 'string' && raw.outputDir.trim()
+          ? path.resolve(raw.outputDir.trim())
+          : base.outputDir,
+      defaultModel:
+        typeof raw.defaultModel === 'string' && raw.defaultModel.trim()
+          ? raw.defaultModel.trim()
+          : base.defaultModel,
+      defaultImageModel:
+        typeof raw.defaultImageModel === 'string' && raw.defaultImageModel.trim()
+          ? raw.defaultImageModel.trim()
+          : base.defaultImageModel,
+      defaultSeconds,
+      defaultAspectRatio,
+      rpmIntervalMs,
+      pollIntervalMs,
+      maxPollDurationMs,
+      maxRetries,
+      standalone: Boolean(raw.standalone),
+      standalonePort:
+        typeof raw.standalonePort === 'number' && raw.standalonePort > 0 && raw.standalonePort < 65536
+          ? Math.round(raw.standalonePort)
+          : base.standalonePort,
+    }
+  }
+
+  getSettings(): StudioSettings {
+    return this.settings
+  }
+
+  getEffectiveBaseUrl(): string {
+    return resolveBaseUrl(this.settings)
+  }
+
+  /**
+   * Returns all enabled API keys, falling back to `process.env.AGNES_API_KEY`
+   * when no explicit keys are stored in the pool.
+   */
+  getActiveKeys(): KeyEntry[] {
+    const enabled = this.settings.keys.filter(k => k.enabled && k.key.trim().length > 0)
+    if (enabled.length > 0) return enabled
+    const envKey = process.env.AGNES_API_KEY?.trim()
+    if (envKey) {
+      return [
+        {
+          id: 'env-agnes-api-key',
+          label: '环境变量 AGNES_API_KEY',
+          key: envKey,
+          enabled: true,
+        },
+      ]
+    }
+    return []
+  }
+
+  getKeyById(id: string): KeyEntry | undefined {
+    return this.getActiveKeys().find(k => k.id === id) ?? this.settings.keys.find(k => k.id === id)
+  }
+
+  updateSettings(patch: {
+    region?: AgnesRegion
+    customBaseUrl?: string
+    outputDir?: string
+    defaultModel?: string
+    defaultImageModel?: string
+    defaultSeconds?: number
+    defaultAspectRatio?: AspectRatio
+    rpmIntervalMs?: number
+    pollIntervalMs?: number
+    maxRetries?: number
+  }): StudioSettings {
+    if (patch.region === 'custom' && patch.customBaseUrl !== undefined) {
+      normalizeBaseUrl(patch.customBaseUrl)
+    }
+    this.settings = this.sanitizeSettings({ ...this.settings, ...patch })
+    this.saveToDisk()
+    return this.settings
+  }
+
+  addKey(key: string, label?: string): KeyEntry {
+    const cleanKey = key.trim()
+    if (!cleanKey) throw new Error('API Key 不能为空')
+    const entry: KeyEntry = {
+      id: randomUUID(),
+      label: label?.trim() || `Agnes Key ${this.settings.keys.length + 1}`,
+      key: cleanKey,
+      enabled: true,
+      successCount: 0,
+      failCount: 0,
+    }
+    this.settings = {
+      ...this.settings,
+      keys: [...this.settings.keys, entry],
+    }
+    this.saveToDisk()
+    return entry
+  }
+
+  toggleKey(id: string, enabled: boolean): KeyEntry {
+    const found = this.settings.keys.find(k => k.id === id)
+    if (!found) throw new Error('未找到指定的 API Key')
+    found.enabled = enabled
+    if (enabled) found.cooldownUntil = undefined
+    this.saveToDisk()
+    return found
+  }
+
+  removeKey(id: string): boolean {
+    const before = this.settings.keys.length
+    this.settings = {
+      ...this.settings,
+      keys: this.settings.keys.filter(k => k.id !== id),
+    }
+    if (this.settings.keys.length !== before) {
+      this.saveToDisk()
+      return true
+    }
+    return false
+  }
+
+  markKeySuccess(id: string): void {
+    const found = this.settings.keys.find(k => k.id === id)
+    if (!found) return
+    found.successCount = (found.successCount ?? 0) + 1
+    found.cooldownUntil = undefined
+    found.lastError = undefined
+    this.saveToDisk()
+  }
+
+  markKeyCooldown(id: string, cooldownMs: number, errorMsg: string): void {
+    const found = this.settings.keys.find(k => k.id === id)
+    if (!found) return
+    found.failCount = (found.failCount ?? 0) + 1
+    found.cooldownUntil = Date.now() + cooldownMs
+    found.lastError = errorMsg
+    this.saveToDisk()
+  }
+
+  toPublicSettings(ffmpegAvailable: boolean): PublicStudioSettings {
+    const now = Date.now()
+    const keys: MaskedKeyEntry[] = this.settings.keys.map(k => {
+      const remaining = k.cooldownUntil && k.cooldownUntil > now ? k.cooldownUntil - now : 0
+      return {
+        id: k.id,
+        label: k.label,
+        keyMasked: maskApiKey(k.key),
+        enabled: k.enabled,
+        inCooldown: remaining > 0,
+        cooldownRemainingMs: remaining,
+        lastError: k.lastError,
+        successCount: k.successCount ?? 0,
+        failCount: k.failCount ?? 0,
+      }
+    })
+    return {
+      region: this.settings.region,
+      baseUrl: this.getEffectiveBaseUrl(),
+      customBaseUrl: this.settings.customBaseUrl,
+      keys,
+      hasEnvKeyFallback: Boolean(process.env.AGNES_API_KEY?.trim()),
+      outputDir: this.settings.outputDir,
+      defaultModel: this.settings.defaultModel,
+      defaultImageModel: this.settings.defaultImageModel,
+      defaultSeconds: this.settings.defaultSeconds,
+      defaultAspectRatio: this.settings.defaultAspectRatio,
+      rpmIntervalMs: this.settings.rpmIntervalMs,
+      pollIntervalMs: this.settings.pollIntervalMs,
+      maxPollDurationMs: this.settings.maxPollDurationMs,
+      maxRetries: this.settings.maxRetries,
+      ffmpegAvailable,
+    }
+  }
+}
