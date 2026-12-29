@@ -315,6 +315,7 @@ export function renderWebUiHtml(): string {
       <span class="pill" id="keyCountBadge">未配置 Key</span>
     </div>
     <div class="top-actions">
+      <button class="btn" id="openCharBtn" type="button">🎭 角色库 (<span id="topCharCount">0</span>)</button>
       <button class="btn" id="openUsageBtn" type="button">🪙 优化用量: <strong id="topUsageTokens">0</strong></button>
       <button class="btn" id="openSettingsBtn" type="button">⚙ 设置与 Key 池</button>
     </div>
@@ -351,9 +352,19 @@ export function renderWebUiHtml(): string {
               <button class="btn sm primary" id="videoOptBtn" type="button" style="flex-shrink:0;">✨ 优化</button>
               <button class="btn sm hidden" id="videoOptUndoBtn" type="button" style="flex-shrink:0;">↩ 撤回</button>
             </div>
+            <div class="opt-row" style="gap:8px;">
+              <label style="display:inline-flex;align-items:center;gap:4px;font-size:11px;color:var(--text-2);cursor:pointer;flex-shrink:0;">
+                <input type="checkbox" id="videoOptWeb" /> 🌐 联网查设定
+              </label>
+              <input type="text" id="videoOptWebQuery" class="hidden" placeholder="可选：指定角色/作品名（留空自动提取）" style="padding:3px 7px;font-size:11px;" />
+            </div>
             <div class="opt-meta">
               <span id="videoOptInfo">使用 DSH 已接入模型优化提示词（按点击计费）</span>
             </div>
+          </div>
+          <div class="field" id="videoCharBarWrap">
+            <label style="font-size:11px;">🎭 快捷带入角色 <button class="btn sm" id="videoManageCharBtn" type="button">+ 管理角色库</button></label>
+            <div class="chips" id="videoCharChips"></div>
           </div>
           <div class="chips" id="promptChips">
             <button class="chip" type="button" data-add="电影级光效，浅景深">电影光效</button>
@@ -480,9 +491,19 @@ export function renderWebUiHtml(): string {
               <button class="btn sm primary" id="imageOptBtn" type="button" style="flex-shrink:0;">✨ 优化</button>
               <button class="btn sm hidden" id="imageOptUndoBtn" type="button" style="flex-shrink:0;">↩ 撤回</button>
             </div>
+            <div class="opt-row" style="gap:8px;">
+              <label style="display:inline-flex;align-items:center;gap:4px;font-size:11px;color:var(--text-2);cursor:pointer;flex-shrink:0;">
+                <input type="checkbox" id="imageOptWeb" /> 🌐 联网查设定
+              </label>
+              <input type="text" id="imageOptWebQuery" class="hidden" placeholder="可选：指定角色/作品名（留空自动提取）" style="padding:3px 7px;font-size:11px;" />
+            </div>
             <div class="opt-meta">
               <span id="imageOptInfo">使用 DSH 已接入模型优化生图提示词</span>
             </div>
+          </div>
+          <div class="field" id="imageCharBarWrap">
+            <label style="font-size:11px;">🎭 快捷带入角色 <button class="btn sm" id="imageManageCharBtn" type="button">+ 管理角色库</button></label>
+            <div class="chips" id="imageCharChips"></div>
           </div>
           <div class="chips" id="imageChips">
             <button class="chip" type="button" data-add="电影级光影，超高清细节，8K 质感">电影质感</button>
@@ -653,6 +674,53 @@ export function renderWebUiHtml(): string {
     <button class="btn primary" id="saveSettingsBtn" type="button" style="padding:9px;">保存设置</button>
   </div>
 
+  <!-- Character Library Drawer -->
+  <div class="drawer" id="charDrawer">
+    <div class="section-head">
+      <h2>🎭 本地角色库</h2>
+      <button class="btn sm" id="closeCharBtn" type="button">关闭</button>
+    </div>
+    <div class="hint" style="background:var(--bg-card);padding:8px 10px;border-radius:var(--radius-sm);border:1px solid var(--border);">
+      把常用角色的 1–3 张清晰立绘和外貌词存一次，在生图/生视频表单点一下角色标签即可自动带入立绘参考图与特征词，大幅提高角色一致性。
+    </div>
+
+    <div class="grid-2">
+      <div class="field">
+        <label>角色名称 <span class="hint">必填</span></label>
+        <input type="text" id="charNameInput" placeholder="如：薇斯纳" />
+      </div>
+      <div class="field">
+        <label>作品 / 备注 <span class="hint">可选</span></label>
+        <input type="text" id="charNotesInput" placeholder="如：出处作品名，便于联网检索" />
+      </div>
+    </div>
+
+    <div class="field">
+      <label>
+        外貌特征词
+        <button class="btn sm primary" id="charAutoLookupBtn" type="button">🌐 联网自动填外貌</button>
+      </label>
+      <textarea id="charAppearanceInput" placeholder="例如：银白色长发，浅紫瞳孔，白色蕾丝长裙，精致动漫脸…（也可点右上角自动联网生成）" style="min-height:70px;"></textarea>
+    </div>
+
+    <div class="field">
+      <label>角色参考立绘 (最多 3 张)</label>
+      <div class="ref-list" id="charRefsList"></div>
+      <input type="file" id="charRefInput" accept="image/*" multiple class="hidden" />
+      <button class="btn sm" id="addCharRefBtn" type="button">+ 上传角色立绘</button>
+    </div>
+
+    <div style="display:flex;gap:8px;">
+      <button class="btn primary" id="saveCharBtn" type="button" style="flex:1;padding:8px;">💾 保存角色</button>
+      <button class="btn" id="resetCharFormBtn" type="button">清空</button>
+    </div>
+
+    <div class="field">
+      <label>已保存角色 (<span id="charDrawerCount">0</span>)</label>
+      <div id="charList" style="display:flex;flex-direction:column;gap:8px;"></div>
+    </div>
+  </div>
+
   <!-- Token Usage Drawer -->
   <div class="drawer" id="usageDrawer">
     <div class="section-head">
@@ -724,6 +792,7 @@ export function renderWebUiHtml(): string {
     tasks: [],
     images: [],
     imageJobs: [],
+    characters: [],
     llm: { available: false, defaultModel: null, models: [] },
     usage: { totalCalls: 0, totalInputTokens: 0, totalOutputTokens: 0, totalTokens: 0, byModel: [], recent: [] },
     mode: 'text',
@@ -736,6 +805,8 @@ export function renderWebUiHtml(): string {
     refImages: [],
     refAudios: [],
     imgEditRefs: [],
+    editingCharId: null,
+    charDraftRefs: [],
     prevVideoPrompt: null,
     prevImagePrompt: null,
     lightboxTaskId: null,
@@ -963,7 +1034,9 @@ export function renderWebUiHtml(): string {
 
     var hint = $('dshModelStatusHint');
     if (state.llm && state.llm.available) {
-      hint.textContent = '✓ 已连接到 DSH 宿主模型服务（发现 ' + (state.llm.models || []).length + ' 个可用模型）';
+      hint.textContent =
+        '✓ 已连接 DSH 模型服务（' + (state.llm.models || []).length + ' 个模型）' +
+        (state.llm.dshSearchAvailable ? ' · ✓ 已检测到 DSH 原生搜索（联网查设定优先走 DSH/DeepSeek 搜索）' : ' · 联网查设定走内置免 Key 多源兜底');
     } else {
       hint.textContent = '未检测到 DSH 模型服务（请在 DSH 客户端内打开本插件并配置至少一个模型）';
     }
@@ -974,6 +1047,13 @@ export function renderWebUiHtml(): string {
     var parts = v.split('::');
     return { provider: parts[0], model: parts.slice(1).join('::') };
   }
+
+  $('videoOptWeb').addEventListener('change', function () {
+    $('videoOptWebQuery').classList.toggle('hidden', !$('videoOptWeb').checked);
+  });
+  $('imageOptWeb').addEventListener('change', function () {
+    $('imageOptWebQuery').classList.toggle('hidden', !$('imageOptWeb').checked);
+  });
 
   async function runPromptOptimization(target) {
     var isVideo = target === 'video';
@@ -986,9 +1066,11 @@ export function renderWebUiHtml(): string {
     var infoEl = $(isVideo ? 'videoOptInfo' : 'imageOptInfo');
     var chosen = parseModelVal($(isVideo ? 'videoOptModel' : 'imageOptModel').value);
     var style = $(isVideo ? 'videoOptStyle' : 'imageOptStyle').value;
+    var webSearch = $(isVideo ? 'videoOptWeb' : 'imageOptWeb').checked;
+    var webQuery = $(isVideo ? 'videoOptWebQuery' : 'imageOptWebQuery').value.trim();
 
     btn.disabled = true;
-    btn.textContent = '优化中…';
+    btn.textContent = webSearch ? '联网优化中…' : '优化中…';
     try {
       var res = await apiFetch('/api/llm/optimize', {
         method: 'POST',
@@ -1001,7 +1083,9 @@ export function renderWebUiHtml(): string {
           seconds: isVideo ? (Number($('videoSeconds').value) || 5) : undefined,
           style: style,
           provider: chosen.provider,
-          model: chosen.model
+          model: chosen.model,
+          webSearch: webSearch,
+          webQuery: webQuery || undefined
         })
       });
       if (isVideo) state.prevVideoPrompt = rawPrompt;
@@ -1015,9 +1099,17 @@ export function renderWebUiHtml(): string {
       }
       if (res.lastUsage) {
         var u = res.lastUsage;
-        infoEl.textContent = '✓ ' + u.model + ' · 输入 ' + u.inputTokens + ' + 输出 ' + u.outputTokens + ' = ' + u.totalTokens + ' tokens' + (u.estimated ? ' (估算)' : '');
+        var webPart = '';
+        if (webSearch) {
+          var refs = res.webReferences || [];
+          var sources = Array.from(new Set(refs.map(function (r) { return r.source; }))).join('/');
+          webPart = refs.length
+            ? ('🌐 ' + (sources || '联网') + ' 查「' + (res.webQueryUsed || '') + '」(' + refs.length + '条) · ')
+            : ('🌐 未搜到「' + (res.webQueryUsed || '') + '」公开设定（建议在角色库传立绘）· ');
+        }
+        infoEl.textContent = '✓ ' + webPart + u.model + ' · 输入 ' + u.inputTokens + ' + 输出 ' + u.outputTokens + ' = ' + u.totalTokens + ' tokens' + (u.estimated ? ' (估算)' : '');
       }
-      showToast('提示词优化完成');
+      showToast(webSearch ? '联网查设定并优化完成' : '提示词优化完成');
     } catch (e) {
       showToast(e.message);
     } finally {
@@ -1752,9 +1844,10 @@ export function renderWebUiHtml(): string {
       u.recent.forEach(function (r) {
         var row = document.createElement('div');
         row.className = 'key-row';
+        var targetLabel = r.target === 'video' ? '视频' : (r.target === 'character' ? '角色' : '图片');
         row.innerHTML =
           '<div class="key-row-top">' +
-            '<span><span class="pill">' + (r.target === 'video' ? '视频' : '图片') + '</span> <strong class="mname"></strong></span>' +
+            '<span><span class="pill">' + targetLabel + '</span> <strong class="mname"></strong></span>' +
             '<span class="hint">' + fmtTime(r.timestamp) + '</span>' +
           '</div>' +
           '<div class="hint">输入 ' + fmtNum(r.inputTokens) + ' + 输出 ' + fmtNum(r.outputTokens) + ' = <strong>' + fmtNum(r.totalTokens) + '</strong> tokens' + (r.estimated ? '（估算）' : '（精确）') + '</div>' +
@@ -1766,12 +1859,251 @@ export function renderWebUiHtml(): string {
     }
   }
 
+  // Character Library UI & Actions
+  function applyCharacterToForm(ch, target) {
+    var isVideo = target === 'video';
+    var ta = $(isVideo ? 'videoPrompt' : 'imagePrompt');
+    var trait = (ch.appearancePrompt || '').trim();
+    if (trait) {
+      var cur = ta.value.trim();
+      if (cur.indexOf(trait) < 0) {
+        ta.value = cur ? (trait + '，' + cur) : trait;
+      }
+    }
+    var refs = ch.referenceImages || [];
+    if (refs.length > 0) {
+      if (isVideo) {
+        if (refs.length === 1) {
+          state.firstFrame = refs[0];
+          setMode('keyframe');
+          renderKeyframePreviews();
+        } else {
+          state.refImages = refs.slice(0, 5).map(function (p, i) { return { path: p, name: ch.name + ' 立绘 ' + (i + 1) }; });
+          setMode('reference');
+          renderRefLists();
+        }
+      } else {
+        state.imgEditRefs = refs.slice(0, 5).map(function (p, i) { return { path: p, name: ch.name + ' 立绘 ' + (i + 1) }; });
+        setImgMode('edit');
+        renderImgEditRefs();
+      }
+    }
+    switchStudioTab(target);
+    closeAllDrawers();
+    showToast('已带入角色「' + ch.name + '」' + (refs.length ? ('（含 ' + refs.length + ' 张立绘）') : ''));
+  }
+
+  function renderCharDraftRefs() {
+    var box = $('charRefsList');
+    box.innerHTML = '';
+    state.charDraftRefs.forEach(function (item, i) {
+      var row = document.createElement('div');
+      row.className = 'ref-item';
+      row.innerHTML =
+        '<img src="' + filePreviewUrl(item.path) + '" alt="" />' +
+        '<div class="ref-meta"><div class="tag">立绘 ' + (i + 1) + '</div><div class="name"></div></div>' +
+        '<button class="btn sm danger" type="button">移除</button>';
+      row.querySelector('.name').textContent = item.name;
+      row.querySelector('button').addEventListener('click', function () {
+        state.charDraftRefs.splice(i, 1);
+        renderCharDraftRefs();
+      });
+      box.appendChild(row);
+    });
+  }
+
+  function resetCharForm() {
+    state.editingCharId = null;
+    state.charDraftRefs = [];
+    $('charNameInput').value = '';
+    $('charNotesInput').value = '';
+    $('charAppearanceInput').value = '';
+    $('saveCharBtn').textContent = '💾 保存角色';
+    renderCharDraftRefs();
+  }
+
+  function renderCharacters() {
+    var list = state.characters || [];
+    $('topCharCount').textContent = String(list.length);
+    $('charDrawerCount').textContent = String(list.length);
+
+    function fillChips(containerId, target) {
+      var box = $(containerId);
+      box.innerHTML = '';
+      if (!list.length) {
+        box.innerHTML = '<span class="hint">暂无保存角色，点右侧「+ 管理角色库」上传立绘与外貌词</span>';
+        return;
+      }
+      list.forEach(function (ch) {
+        var b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'chip';
+        b.style.display = 'inline-flex';
+        b.style.alignItems = 'center';
+        b.style.gap = '4px';
+        if (ch.referenceImages && ch.referenceImages[0]) {
+          var im = document.createElement('img');
+          im.src = filePreviewUrl(ch.referenceImages[0]);
+          im.style.width = '14px';
+          im.style.height = '14px';
+          im.style.borderRadius = '50%';
+          im.style.objectFit = 'cover';
+          b.appendChild(im);
+        }
+        var sp = document.createElement('span');
+        sp.textContent = ch.name;
+        b.appendChild(sp);
+        b.addEventListener('click', function () { applyCharacterToForm(ch, target); });
+        box.appendChild(b);
+      });
+    }
+    fillChips('videoCharChips', 'video');
+    fillChips('imageCharChips', 'image');
+
+    var drawerList = $('charList');
+    drawerList.innerHTML = '';
+    if (!list.length) {
+      drawerList.innerHTML = '<div class="hint">还没有保存任何角色</div>';
+      return;
+    }
+    list.forEach(function (ch) {
+      var card = document.createElement('div');
+      card.className = 'key-row';
+      var thumbHtml = ch.referenceImages && ch.referenceImages[0]
+        ? '<img src="' + filePreviewUrl(ch.referenceImages[0]) + '" style="width:42px;height:42px;object-fit:cover;border-radius:6px;flex-shrink:0;" alt="" />'
+        : '<div style="width:42px;height:42px;display:flex;align-items:center;justify-content:center;background:var(--bg-elev);border-radius:6px;flex-shrink:0;">🎭</div>';
+      card.innerHTML =
+        '<div style="display:flex;gap:8px;align-items:flex-start;">' +
+          thumbHtml +
+          '<div style="flex:1;min-width:0;">' +
+            '<div style="display:flex;justify-content:space-between;gap:6px;">' +
+              '<strong class="cname"></strong>' +
+              '<span class="hint">' + (ch.referenceImages ? ch.referenceImages.length : 0) + ' 张立绘</span>' +
+            '</div>' +
+            '<div class="hint cap" style="display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;"></div>' +
+          '</div>' +
+        '</div>' +
+        '<div style="display:flex;gap:5px;flex-wrap:wrap;margin-top:4px;">' +
+          '<button class="btn sm primary" data-act="img" type="button">填入生图</button>' +
+          '<button class="btn sm" data-act="vid" type="button">填入视频</button>' +
+          '<button class="btn sm" data-act="edit" type="button">编辑</button>' +
+          '<button class="btn sm danger" data-act="del" type="button">删除</button>' +
+        '</div>';
+      card.querySelector('.cname').textContent = ch.name + (ch.notes ? (' · ' + ch.notes) : '');
+      card.querySelector('.cap').textContent = ch.appearancePrompt || '（仅立绘参考图）';
+      card.querySelector('[data-act="img"]').addEventListener('click', function () { applyCharacterToForm(ch, 'image'); });
+      card.querySelector('[data-act="vid"]').addEventListener('click', function () { applyCharacterToForm(ch, 'video'); });
+      card.querySelector('[data-act="edit"]').addEventListener('click', function () {
+        state.editingCharId = ch.id;
+        $('charNameInput').value = ch.name || '';
+        $('charNotesInput').value = ch.notes || '';
+        $('charAppearanceInput').value = ch.appearancePrompt || '';
+        state.charDraftRefs = (ch.referenceImages || []).map(function (p, idx) { return { path: p, name: '立绘 ' + (idx + 1) }; });
+        $('saveCharBtn').textContent = '💾 更新角色';
+        renderCharDraftRefs();
+      });
+      card.querySelector('[data-act="del"]').addEventListener('click', async function () {
+        try {
+          await apiFetch('/api/characters/' + encodeURIComponent(ch.id), { method: 'DELETE' });
+          state.characters = state.characters.filter(function (x) { return x.id !== ch.id; });
+          renderCharacters();
+        } catch (e) { showToast(e.message); }
+      });
+      drawerList.appendChild(card);
+    });
+  }
+
+  function upsertCharacterLocal(ch) {
+    var idx = state.characters.findIndex(function (x) { return x.id === ch.id; });
+    if (idx >= 0) state.characters[idx] = ch;
+    else state.characters.unshift(ch);
+  }
+
+  $('addCharRefBtn').addEventListener('click', function () {
+    if (state.charDraftRefs.length >= 3) { showToast('每个角色最多保存 3 张立绘'); return; }
+    $('charRefInput').click();
+  });
+  $('charRefInput').addEventListener('change', async function (ev) {
+    var files = Array.from(ev.target.files || []); ev.target.value = '';
+    for (var i = 0; i < files.length; i++) {
+      if (state.charDraftRefs.length >= 3) break;
+      try { state.charDraftRefs.push({ path: (await uploadLocalFile(files[i], 'image')).localFilePath, name: files[i].name }); }
+      catch (e) { showToast(e.message); }
+    }
+    renderCharDraftRefs();
+  });
+  $('resetCharFormBtn').addEventListener('click', resetCharForm);
+  $('saveCharBtn').addEventListener('click', async function () {
+    var name = $('charNameInput').value.trim();
+    if (!name) { showToast('请输入角色名称'); return; }
+    try {
+      var res = await apiFetch('/api/characters', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          id: state.editingCharId || undefined,
+          name: name,
+          notes: $('charNotesInput').value.trim(),
+          appearancePrompt: $('charAppearanceInput').value.trim(),
+          referenceImages: state.charDraftRefs.map(function (x) { return x.path; })
+        })
+      });
+      upsertCharacterLocal(res.character);
+      renderCharacters();
+      resetCharForm();
+      showToast('角色「' + res.character.name + '」已保存');
+    } catch (e) { showToast(e.message); }
+  });
+  $('charAutoLookupBtn').addEventListener('click', async function () {
+    var name = $('charNameInput').value.trim();
+    var notes = $('charNotesInput').value.trim();
+    if (!name) { showToast('请先输入角色名称'); return; }
+    var btn = $('charAutoLookupBtn');
+    btn.disabled = true;
+    btn.textContent = '联网检索中…';
+    try {
+      var query = notes ? (name + ' ' + notes) : name;
+      var chosen = parseModelVal($('setOptModel').value);
+      var res = await apiFetch('/api/llm/optimize', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          target: 'character',
+          prompt: query,
+          webSearch: true,
+          webQuery: query,
+          provider: chosen.provider,
+          model: chosen.model
+        })
+      });
+      $('charAppearanceInput').value = res.optimizedPrompt;
+      if (res.usage) { state.usage = res.usage; renderUsage(); }
+      var refs = res.webReferences || [];
+      showToast(refs.length ? ('已联网参考 ' + refs.length + ' 条资料填入外貌词') : '未查到公开资料，已按模型记忆补全（建议配合立绘）');
+    } catch (e) { showToast(e.message); }
+    finally {
+      btn.disabled = false;
+      btn.textContent = '🌐 联网自动填外貌';
+    }
+  });
+
   // Drawers
   function closeAllDrawers() {
     $('drawerBackdrop').classList.remove('open');
     $('settingsDrawer').classList.remove('open');
     $('usageDrawer').classList.remove('open');
+    $('charDrawer').classList.remove('open');
   }
+  function openCharDrawer() {
+    closeAllDrawers();
+    renderCharacters();
+    $('drawerBackdrop').classList.add('open');
+    $('charDrawer').classList.add('open');
+  }
+  $('openCharBtn').addEventListener('click', openCharDrawer);
+  $('videoManageCharBtn').addEventListener('click', openCharDrawer);
+  $('imageManageCharBtn').addEventListener('click', openCharDrawer);
+  $('closeCharBtn').addEventListener('click', closeAllDrawers);
   $('openSettingsBtn').addEventListener('click', function () {
     closeAllDrawers();
     $('drawerBackdrop').classList.add('open');
@@ -1964,6 +2296,16 @@ export function renderWebUiHtml(): string {
         renderActiveQueue();
       } catch {}
     });
+    es.addEventListener('character:updated', function (ev) {
+      try { upsertCharacterLocal(JSON.parse(ev.data)); renderCharacters(); } catch {}
+    });
+    es.addEventListener('character:deleted', function (ev) {
+      try {
+        var d = JSON.parse(ev.data);
+        state.characters = state.characters.filter(function (x) { return x.id !== d.id; });
+        renderCharacters();
+      } catch {}
+    });
     es.addEventListener('usage:updated', function (ev) {
       try { state.usage = JSON.parse(ev.data); renderUsage(); } catch {}
     });
@@ -1979,11 +2321,13 @@ export function renderWebUiHtml(): string {
       state.tasks = data.tasks || [];
       state.images = data.images || [];
       state.imageJobs = data.imageJobs || [];
+      state.characters = data.characters || [];
       state.llm = data.llm || { available: false, defaultModel: null, models: [] };
       state.usage = data.usage || state.usage;
       renderSettings();
       renderTasks();
       renderImages();
+      renderCharacters();
       renderUsage();
       connectSse();
     } catch (e) {

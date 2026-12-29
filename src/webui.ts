@@ -258,6 +258,7 @@ export class AgnesWebUiServer {
           tasks: this.store.listTasks(),
           images: this.store.listImages(),
           imageJobs: this.queue.listImageJobs(),
+          characters: this.store.listCharacters(),
           llm: llmModels,
           usage,
         })
@@ -528,7 +529,48 @@ export class AgnesWebUiServer {
           optimizedPrompt: result.optimizedPrompt,
           lastUsage: result.usage,
           usage: summary,
+          webQueryUsed: result.webQueryUsed,
+          webReferences: result.webReferences,
         })
+        return
+      }
+
+      // 8.6. Local Character Library CRUD
+      if (method === 'GET' && relPath === '/api/characters') {
+        sendJson(res, 200, { characters: this.store.listCharacters() })
+        return
+      }
+
+      if (method === 'POST' && relPath === '/api/characters') {
+        const body = await readJsonBody<{
+          id?: string
+          name?: string
+          appearancePrompt?: string
+          referenceImages?: string[]
+          notes?: string
+        }>(req)
+        const character = this.store.upsertCharacter({
+          id: body.id,
+          name: body.name ?? '',
+          appearancePrompt: body.appearancePrompt ?? '',
+          referenceImages: body.referenceImages,
+          notes: body.notes,
+        })
+        this.broadcastSse({ type: 'character:updated', data: character })
+        sendJson(res, 200, { character })
+        return
+      }
+
+      const charDelMatch = /^\/api\/characters\/([^/]+)$/.exec(relPath)
+      if (method === 'DELETE' && charDelMatch?.[1]) {
+        const id = decodeURIComponent(charDelMatch[1])
+        const ok = this.store.deleteCharacter(id)
+        if (!ok) {
+          sendJson(res, 404, { error: '角色不存在' })
+          return
+        }
+        this.broadcastSse({ type: 'character:deleted', data: { id } })
+        sendJson(res, 200, { ok: true })
         return
       }
 

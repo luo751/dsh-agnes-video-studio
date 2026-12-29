@@ -658,3 +658,215 @@ test('Async /api/image-jobs tracks live progress ticks and saves generated image
     fs.rmSync(tmp, { recursive: true, force: true })
   }
 })
+
+test('DshPromptOptimizer performs multi-source web lookup when webSearch is enabled', async () => {
+  const tmp = makeTempDir()
+  const config = new ConfigManager({
+    dataDir: path.join(tmp, 'data'),
+    initial: { outputDir: path.join(tmp, 'out') },
+  })
+  const store = new StudioStore(config.dataDir, () => config.getSettings().outputDir)
+  const client = new AgnesClient()
+  const queue = new AgnesJobQueue(config, store, client)
+
+  const mockWebFetch: typeof fetch = async input => {
+    const url = String(input)
+    if (url.includes('zh.moegirl.org.cn')) {
+      return new Response(
+        JSON.stringify({
+          query: {
+            search: [
+              {
+                title: '薇斯纳',
+                snippet: '<span class="searchmatch">薇斯纳</span>，银白色长发、浅紫眼瞳，身着深蓝与白色星纹长裙。',
+              },
+            ],
+          },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      )
+    }
+    if (url.includes('cn.bing.com')) {
+      return new Response(
+        '<ul><li class="b_algo"><h2><a href="https://example.com/vesna">薇斯纳角色设定</a></h2><div class="b_caption"><p>头戴银色星芒发饰，冷艳温柔气质。</p></div></li></ul>',
+        { status: 200, headers: { 'Content-Type': 'text/html' } },
+      )
+    }
+    return new Response(JSON.stringify({ query: { search: [] } }), { status: 200 })
+  }
+
+  let receivedUserMsg = ''
+  const mockHostCtx = {
+    get(key: string) {
+      if (key === 'agentDefaultModel') {
+        return { currentSelection: () => ({ provider: 'deepseek', model: 'deepseek-chat' }) }
+      }
+      if (key === 'llm') {
+        return {
+          async *stream(opts: { messages: Array<{ content: Array<{ text: string }> }> }) {
+            receivedUserMsg = opts.messages[0]?.content[0]?.text ?? ''
+            yield { type: 'text-delta', text: '16:9电影画面，银白色长发与浅紫眼瞳的薇斯纳身着深蓝白色星纹长裙，站在夕阳天台比心。' }
+            yield { type: 'finish', usage: { inputTokens: 210, outputTokens: 52 } }
+          },
+        }
+      }
+      return undefined
+    },
+  }
+
+  const optimizer = new DshPromptOptimizer(mockHostCtx as never, mockWebFetch)
+  const webUi = new AgnesWebUiServer({ config, store, client, queue, optimizer, isFfmpegAvailable: () => false })
+  const baseUrl = await webUi.start(0)
+
+  try {
+    const res = await fetch(`${baseUrl}api/llm/optimize`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        target: 'image',
+        prompt: '薇斯纳站在天台比心',
+        webSearch: true,
+        webQuery: '薇斯纳',
+      }),
+    })
+    assert.equal(res.status, 200)
+    const json = (await res.json()) as {
+      optimizedPrompt: string
+      webQueryUsed: string
+      webReferences: Array<{ source: string; title: string }>
+      lastUsage: { totalTokens: number }
+    }
+    assert.equal(json.webQueryUsed, '薇斯纳')
+    assert.equal(json.webReferences.length, 2)
+    assert.ok(receivedUserMsg.includes('<web_reference>'))
+    assert.ok(receivedUserMsg.includes('银白色长发'))
+    assert.ok(json.optimizedPrompt.includes('星纹长裙'))
+    assert.equal(json.lastUsage.totalTokens, 262)
+  } finally {
+    queue.dispose()
+    await webUi.stop()
+    fs.rmSync(tmp, { recursive: true, force: true })
+  }
+})
+
+test('Character Library CRUD persists profiles, validates image paths, and exposes via /api/state', async () => {
+  const tmp = makeTempDir()
+  const config = new ConfigManager({
+    dataDir: path.join(tmp, 'data'),
+    initial: { outputDir: path.join(tmp, 'out') },
+  })
+  const store = new StudioStore(config.dataDir, () => config.getSettings().outputDir)
+  const client = new AgnesClient()
+  const queue = new AgnesJobQueue(config, store, client)
+  const webUi = new AgnesWebUiServer({ config, store, client, queue, isFfmpegAvailable: () => false })
+  const baseUrl = await webUi.start(0)
+
+  try {
+    const tinyPng = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
+    const upRes = await fetch(`${baseUrl}api/upload`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ dataUri: tinyPng, kind: 'image', name: 'vesna.png' }),
+    })
+    const { localFilePath } = (await upRes.json()) as { localFilePath: string }
+
+    // Create character
+    const createRes = await fetch(`${baseUrl}api/characters`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: '薇斯纳',
+        notes: '原创/动漫',
+        appearancePrompt: '银白色长发，浅紫瞳孔，星纹长裙',
+        referenceImages: [localFilePath],
+      }),
+    })
+    assert.equal(createRes.status, 200)
+    const { character } = (await createRes.json()) as { character: { id: string; name: string } }
+    assert.equal(character.name, '薇斯纳')
+
+    // Reject path outside allowedRoots
+    const badRes = await fetch(`${baseUrl}api/characters`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        name: '非法路径测试',
+        appearancePrompt: 'test',
+        referenceImages: [path.join(tmp, '..', 'escape.png')],
+      }),
+    })
+    assert.equal(badRes.status, 400)
+
+    // Verify returned in /api/state
+    const stateRes = await fetch(`${baseUrl}api/state`)
+    const stateJson = (await stateRes.json()) as { characters: Array<{ id: string; name: string }> }
+    assert.equal(stateJson.characters.length, 1)
+    assert.equal(stateJson.characters[0]?.id, character.id)
+
+    // Delete character
+    const delRes = await fetch(`${baseUrl}api/characters/${encodeURIComponent(character.id)}`, { method: 'DELETE' })
+    assert.equal(delRes.status, 200)
+    assert.equal(store.listCharacters().length, 0)
+  } finally {
+    queue.dispose()
+    await webUi.stop()
+    fs.rmSync(tmp, { recursive: true, force: true })
+  }
+})
+
+test('DshPromptOptimizer prioritizes DSH native ctx.web search (e.g. DeepSeek search) over fallback fetch', async () => {
+  let fallbackCalled = false
+  let dshQuerySeen = ''
+  const mockFallbackFetch: typeof fetch = async () => {
+    fallbackCalled = true
+    return new Response('{}', { status: 200 })
+  }
+
+  const mockHostCtx = {
+    get(key: string) {
+      if (key === 'agentDefaultModel') {
+        return { currentSelection: () => ({ provider: 'deepseek', model: 'deepseek-chat' }) }
+      }
+      if (key === 'web') {
+        return {
+          async search(opts: { query: string; maxResults: number }) {
+            dshQuerySeen = opts.query
+            return {
+              provider: 'deepseek',
+              sources: [
+                { title: '薇斯纳设定1', snippet: '金棕色长卷发，琥珀色眼眸，古典宫廷白裙。', url: 'https://example.com/1' },
+                { title: '薇斯纳设定2', snippet: '佩戴细金星月项链，柔和微笑。', url: 'https://example.com/2' },
+                { title: '薇斯纳设定3', snippet: '动漫幻想画风，温暖逆光质感。', url: 'https://example.com/3' },
+              ],
+            }
+          },
+        }
+      }
+      if (key === 'llm') {
+        return {
+          async *stream() {
+            yield { type: 'text-delta', text: '金棕色长卷发、琥珀色眼眸的薇斯纳身着古典宫廷白裙，佩戴星月项链站在夕阳天台比心。' }
+            yield { type: 'finish', usage: { inputTokens: 190, outputTokens: 45 } }
+          },
+        }
+      }
+      return undefined
+    },
+  }
+
+  const optimizer = new DshPromptOptimizer(mockHostCtx as never, mockFallbackFetch)
+  const list = await optimizer.listModels()
+  assert.equal(list.dshSearchAvailable, true)
+
+  const res = await optimizer.optimizePrompt({
+    target: 'image',
+    prompt: '薇斯纳在天台比心',
+    webSearch: true,
+    webQuery: '薇斯纳',
+  })
+  assert.ok(dshQuerySeen.includes('薇斯纳'))
+  assert.equal(fallbackCalled, false, 'Must not hit fallback fetch when DSH ctx.web returns >=3 results')
+  assert.equal(res.webReferences.length, 3)
+  assert.equal(res.webReferences[0]?.source, 'DSH搜索(deepseek)')
+  assert.ok(res.optimizedPrompt.includes('古典宫廷白裙'))
+})

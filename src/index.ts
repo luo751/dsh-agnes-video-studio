@@ -28,6 +28,7 @@ export {
   stripInvisibleChars,
 } from './config.js'
 export { discoverDshModels, DshPromptOptimizer, estimateTokens, readDefaultDshModel } from './dsh-llm.js'
+export { buildFallbackSearchQuery, isDshWebSearchAvailable, lookupVisualReference } from './web-lookup.js'
 export { AgnesJobQueue } from './queue.js'
 export { assertPathInsideRoots, getMimeType, isPathInside, probeFfmpegAvailable, StudioStore } from './store.js'
 export { AgnesWebUiServer } from './webui.js'
@@ -53,7 +54,7 @@ export function createStudioRuntime(options?: {
   const store = new StudioStore(config.dataDir, () => config.getSettings().outputDir)
   const client = new AgnesClient(options?.fetchImpl)
   const queue = new AgnesJobQueue(config, store, client)
-  const optimizer = new DshPromptOptimizer(options?.ctx ?? null)
+  const optimizer = new DshPromptOptimizer(options?.ctx ?? null, options?.fetchImpl)
 
   let ffmpegAvailable = false
   void probeFfmpegAvailable().then(ok => {

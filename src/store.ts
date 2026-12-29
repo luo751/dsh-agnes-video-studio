@@ -3,7 +3,14 @@ import { randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
 import { promisify } from 'node:util'
-import type { ImageAsset, LlmUsageRecord, LlmUsageSummary, PersistedHistory, VideoTask } from './types.js'
+import type {
+  CharacterProfile,
+  ImageAsset,
+  LlmUsageRecord,
+  LlmUsageSummary,
+  PersistedHistory,
+  VideoTask,
+} from './types.js'
 
 const execFileAsync = promisify(execFile)
 
@@ -84,7 +91,7 @@ export class StudioStore {
     this.dataDir = path.resolve(dataDir)
     this.historyPath = path.join(this.dataDir, 'history.json')
     this.getOutputDir = getOutputDir
-    this.history = { version: 1, tasks: [], images: [], llmUsage: [] }
+    this.history = { version: 1, tasks: [], images: [], characters: [], llmUsage: [] }
     this.load()
   }
 
@@ -101,10 +108,11 @@ export class StudioStore {
         version: 1,
         tasks: Array.isArray(parsed.tasks) ? parsed.tasks : [],
         images: Array.isArray(parsed.images) ? parsed.images : [],
+        characters: Array.isArray(parsed.characters) ? parsed.characters : [],
         llmUsage: Array.isArray(parsed.llmUsage) ? parsed.llmUsage : [],
       }
     } catch {
-      this.history = { version: 1, tasks: [], images: [], llmUsage: [] }
+      this.history = { version: 1, tasks: [], images: [], characters: [], llmUsage: [] }
     }
   }
 
@@ -254,6 +262,76 @@ export class StudioStore {
     this.history.llmUsage = []
     this.save()
     return this.getLlmUsageSummary()
+  }
+
+  listCharacters(): CharacterProfile[] {
+    return [...(this.history.characters ?? [])].sort((a, b) => b.updatedAt - a.updatedAt)
+  }
+
+  getCharacter(id: string): CharacterProfile | undefined {
+    return (this.history.characters ?? []).find(c => c.id === id)
+  }
+
+  upsertCharacter(input: {
+    id?: string
+    name: string
+    appearancePrompt: string
+    referenceImages?: string[]
+    notes?: string
+  }): CharacterProfile {
+    const cleanName = input.name.trim()
+    if (!cleanName) throw new Error('角色名称不能为空')
+    const cleanAppearance = input.appearancePrompt.trim()
+    const refs = (input.referenceImages ?? []).map(s => s.trim()).filter(Boolean).slice(0, 3)
+    if (!cleanAppearance && refs.length === 0) {
+      throw new Error('请至少填写外貌特征词或上传 1 张角色立绘')
+    }
+    for (const ref of refs) {
+      if (!/^https?:\/\//i.test(ref)) {
+        assertPathInsideRoots(ref, this.getAllowedRoots())
+      }
+    }
+
+    const now = Date.now()
+    const list = this.history.characters ?? []
+    const existingIdx = input.id ? list.findIndex(c => c.id === input.id) : -1
+    const profile: CharacterProfile =
+      existingIdx >= 0
+        ? {
+            ...list[existingIdx]!,
+            updatedAt: now,
+            name: cleanName,
+            appearancePrompt: cleanAppearance,
+            referenceImages: refs,
+            notes: input.notes?.trim() || undefined,
+          }
+        : {
+            id: randomUUID(),
+            createdAt: now,
+            updatedAt: now,
+            name: cleanName,
+            appearancePrompt: cleanAppearance,
+            referenceImages: refs,
+            notes: input.notes?.trim() || undefined,
+          }
+
+    if (existingIdx >= 0) {
+      list[existingIdx] = profile
+    } else {
+      list.unshift(profile)
+    }
+    this.history.characters = list.slice(0, 200)
+    this.save()
+    return profile
+  }
+
+  deleteCharacter(id: string): boolean {
+    const list = this.history.characters ?? []
+    const next = list.filter(c => c.id !== id)
+    if (next.length === list.length) return false
+    this.history.characters = next
+    this.save()
+    return true
   }
 
   allocateVideoPath(taskId: string): { fullPath: string; fileName: string } {

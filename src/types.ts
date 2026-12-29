@@ -42,8 +42,25 @@ export interface DshModelOption {
   label?: string
 }
 
+export interface WebReferenceItem {
+  source: string
+  title: string
+  snippet: string
+  url?: string
+}
+
+export interface CharacterProfile {
+  id: string
+  createdAt: number
+  updatedAt: number
+  name: string
+  appearancePrompt: string
+  referenceImages: string[]
+  notes?: string
+}
+
 export interface PromptOptimizeInput {
-  target: 'video' | 'image'
+  target: 'video' | 'image' | 'character'
   prompt: string
   mode?: string
   aspectRatio?: string
@@ -51,12 +68,14 @@ export interface PromptOptimizeInput {
   style?: 'zh-cinematic' | 'en-pro' | 'refine'
   provider?: string
   model?: string
+  webSearch?: boolean
+  webQuery?: string
 }
 
 export interface LlmUsageRecord {
   id: string
   timestamp: number
-  target: 'video' | 'image'
+  target: 'video' | 'image' | 'character'
   provider: string
   model: string
   inputTokens: number
@@ -222,6 +241,7 @@ export interface PersistedHistory {
   version: number
   tasks: VideoTask[]
   images: ImageAsset[]
+  characters?: CharacterProfile[]
   llmUsage?: LlmUsageRecord[]
 }
 
@@ -234,6 +254,8 @@ export interface SsePayload {
     | 'image:deleted'
     | 'imageJob:updated'
     | 'imageJob:deleted'
+    | 'character:updated'
+    | 'character:deleted'
     | 'usage:updated'
     | 'settings:updated'
     | 'ping'
