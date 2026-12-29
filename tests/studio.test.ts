@@ -814,12 +814,23 @@ test('Character Library CRUD persists profiles, validates image paths, and expos
   }
 })
 
-test('DshPromptOptimizer prioritizes DSH native ctx.web search (e.g. DeepSeek search) over fallback fetch', async () => {
-  let fallbackCalled = false
+test('DshPromptOptimizer runs DSH native ctx.web search in parallel with Moegirlpedia/Bing and merges results', async () => {
+  let moegirlCalled = false
   let dshQuerySeen = ''
-  const mockFallbackFetch: typeof fetch = async () => {
-    fallbackCalled = true
-    return new Response('{}', { status: 200 })
+  const mockParallelFetch: typeof fetch = async input => {
+    const url = String(input)
+    if (url.includes('zh.moegirl.org.cn')) {
+      moegirlCalled = true
+      return new Response(
+        JSON.stringify({
+          query: {
+            search: [{ title: '薇斯纳', snippet: '萌娘百科补充：长发及腰，左耳佩戴星芒耳坠。' }],
+          },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      )
+    }
+    return new Response(JSON.stringify({ query: { search: [] } }), { status: 200 })
   }
 
   const mockHostCtx = {
@@ -836,7 +847,6 @@ test('DshPromptOptimizer prioritizes DSH native ctx.web search (e.g. DeepSeek se
               sources: [
                 { title: '薇斯纳设定1', snippet: '金棕色长卷发，琥珀色眼眸，古典宫廷白裙。', url: 'https://example.com/1' },
                 { title: '薇斯纳设定2', snippet: '佩戴细金星月项链，柔和微笑。', url: 'https://example.com/2' },
-                { title: '薇斯纳设定3', snippet: '动漫幻想画风，温暖逆光质感。', url: 'https://example.com/3' },
               ],
             }
           },
@@ -845,7 +855,7 @@ test('DshPromptOptimizer prioritizes DSH native ctx.web search (e.g. DeepSeek se
       if (key === 'llm') {
         return {
           async *stream() {
-            yield { type: 'text-delta', text: '金棕色长卷发、琥珀色眼眸的薇斯纳身着古典宫廷白裙，佩戴星月项链站在夕阳天台比心。' }
+            yield { type: 'text-delta', text: '金棕色长卷发、琥珀色眼眸、佩戴星芒耳坠的薇斯纳身着古典宫廷白裙站在夕阳天台比心。' }
             yield { type: 'finish', usage: { inputTokens: 190, outputTokens: 45 } }
           },
         }
@@ -854,7 +864,7 @@ test('DshPromptOptimizer prioritizes DSH native ctx.web search (e.g. DeepSeek se
     },
   }
 
-  const optimizer = new DshPromptOptimizer(mockHostCtx as never, mockFallbackFetch)
+  const optimizer = new DshPromptOptimizer(mockHostCtx as never, mockParallelFetch)
   const list = await optimizer.listModels()
   assert.equal(list.dshSearchAvailable, true)
 
@@ -865,8 +875,9 @@ test('DshPromptOptimizer prioritizes DSH native ctx.web search (e.g. DeepSeek se
     webQuery: '薇斯纳',
   })
   assert.ok(dshQuerySeen.includes('薇斯纳'))
-  assert.equal(fallbackCalled, false, 'Must not hit fallback fetch when DSH ctx.web returns >=3 results')
+  assert.equal(moegirlCalled, true, 'Moegirlpedia should run in parallel with DSH ctx.web search')
   assert.equal(res.webReferences.length, 3)
-  assert.equal(res.webReferences[0]?.source, 'DSH搜索(deepseek)')
-  assert.ok(res.optimizedPrompt.includes('古典宫廷白裙'))
+  assert.ok(res.webReferences.some(r => r.source === 'DSH搜索(deepseek)'))
+  assert.ok(res.webReferences.some(r => r.source === '萌娘百科'))
+  assert.ok(res.optimizedPrompt.includes('星芒耳坠'))
 })

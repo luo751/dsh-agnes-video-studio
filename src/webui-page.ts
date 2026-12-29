@@ -1036,7 +1036,7 @@ export function renderWebUiHtml(): string {
     if (state.llm && state.llm.available) {
       hint.textContent =
         '✓ 已连接 DSH 模型服务（' + (state.llm.models || []).length + ' 个模型）' +
-        (state.llm.dshSearchAvailable ? ' · ✓ 已检测到 DSH 原生搜索（联网查设定优先走 DSH/DeepSeek 搜索）' : ' · 联网查设定走内置免 Key 多源兜底');
+        (state.llm.dshSearchAvailable ? ' · ✓ 已连接 DSH 原生搜索（联网查设定与百科并行合并）' : ' · 联网查设定走内置免 Key 多源并行检索');
     } else {
       hint.textContent = '未检测到 DSH 模型服务（请在 DSH 客户端内打开本插件并配置至少一个模型）';
     }

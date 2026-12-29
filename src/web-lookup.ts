@@ -215,9 +215,10 @@ export function buildFallbackSearchQuery(rawPrompt: string): string {
 }
 
 /**
- * Multi-source web lookup for character/IP visual settings:
- * 1. Priority 1: DSH native `ctx.web` search (uses DeepSeek native search or user's configured DSH search provider)
- * 2. Priority 2 (fallback / supplement): zero-key Moegirlpedia + Bing CN + Zh Wikipedia
+ * Parallel multi-source web lookup for character/IP visual settings:
+ * Runs DSH native `ctx.web` search (DeepSeek / installed search provider)
+ * IN PARALLEL with zero-key Moegirlpedia + Bing CN + Zh Wikipedia,
+ * then merges and deduplicates the best snippets from every source.
  */
 export async function lookupVisualReference(
   keyword: string,
@@ -231,34 +232,33 @@ export async function lookupVisualReference(
   const merged: WebReferenceItem[] = []
   const seen = new Set<string>()
 
-  const pushItems = (items: readonly WebReferenceItem[]): void => {
+  const pushItems = (items: readonly WebReferenceItem[], maxTake: number): void => {
+    let taken = 0
     for (const item of items) {
+      if (taken >= maxTake || merged.length >= 8) return
       const dedupeKey = `${item.title.toLowerCase()}::${item.snippet.slice(0, 40)}`
       if (seen.has(dedupeKey)) continue
       seen.add(dedupeKey)
       merged.push(item)
-      if (merged.length >= 6) return
+      taken += 1
     }
   }
 
-  // Priority 1: DSH native ctx.web search (DeepSeek native search / installed search provider)
-  if (options?.ctx) {
-    const dshItems = await searchViaDshWeb(options.ctx, searchQuery, 5)
-    pushItems(dshItems)
-    if (merged.length >= 3) return merged
-  }
-
-  // Priority 2: Zero-key fallback / supplement (Moegirlpedia + Bing CN + Zh Wikipedia)
-  const results = await Promise.allSettled([
+  const [dshRes, moegirlRes, bingRes, wikiRes] = await Promise.allSettled([
+    options?.ctx ? searchViaDshWeb(options.ctx, searchQuery, 4) : Promise.resolve([]),
     searchMoegirl(cleanKw, fetchImpl),
     searchBingCn(searchQuery, fetchImpl),
     searchWikipediaZh(cleanKw, fetchImpl),
   ])
 
-  for (const r of results) {
-    if (r.status !== 'fulfilled') continue
-    pushItems(r.value)
-    if (merged.length >= 6) return merged
-  }
+  // Interleave top results from DSH search & Moegirlpedia first, then Bing & Wikipedia
+  if (dshRes.status === 'fulfilled') pushItems(dshRes.value, 3)
+  if (moegirlRes.status === 'fulfilled') pushItems(moegirlRes.value, 3)
+  if (bingRes.status === 'fulfilled') pushItems(bingRes.value, 2)
+  if (wikiRes.status === 'fulfilled') pushItems(wikiRes.value, 2)
+
+  // Fill remaining slots up to 8 if any source had extra results
+  if (dshRes.status === 'fulfilled') pushItems(dshRes.value, 4)
+  if (bingRes.status === 'fulfilled') pushItems(bingRes.value, 4)
   return merged
 }
