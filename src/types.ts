@@ -42,6 +42,8 @@ export interface DshModelOption {
   label?: string
 }
 
+export type WebSearchSourceId = 'dsh' | 'moegirl' | 'bing' | 'wikipedia'
+
 export interface WebReferenceItem {
   source: string
   title: string
@@ -70,6 +72,7 @@ export interface PromptOptimizeInput {
   model?: string
   webSearch?: boolean
   webQuery?: string
+  webSources?: WebSearchSourceId[]
 }
 
 export interface LlmUsageRecord {
@@ -115,6 +118,7 @@ export interface StudioSettings {
   maxPollDurationMs: number
   maxRetries: number
   queueFullMaxRetries: number
+  webSearchSources: WebSearchSourceId[]
   optimizerProvider: string
   optimizerModel: string
   standalone: boolean
@@ -137,6 +141,7 @@ export interface PublicStudioSettings {
   maxPollDurationMs: number
   maxRetries: number
   queueFullMaxRetries: number
+  webSearchSources: WebSearchSourceId[]
   optimizerProvider: string
   optimizerModel: string
   ffmpegAvailable: boolean

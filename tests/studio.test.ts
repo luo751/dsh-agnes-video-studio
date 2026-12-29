@@ -881,3 +881,64 @@ test('DshPromptOptimizer runs DSH native ctx.web search in parallel with Moegirl
   assert.ok(res.webReferences.some(r => r.source === '萌娘百科'))
   assert.ok(res.optimizedPrompt.includes('星芒耳坠'))
 })
+
+test('DshPromptOptimizer respects user-selected webSources subset (e.g. only moegirl)', async () => {
+  let dshCalled = false
+  let bingCalled = false
+  let wikiCalled = false
+  let moegirlCalled = false
+
+  const mockFetch: typeof fetch = async input => {
+    const url = String(input)
+    if (url.includes('zh.moegirl.org.cn')) {
+      moegirlCalled = true
+      return new Response(
+        JSON.stringify({ query: { search: [{ title: '薇斯纳', snippet: '仅萌娘百科结果：银发紫瞳。' }] } }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      )
+    }
+    if (url.includes('cn.bing.com')) bingCalled = true
+    if (url.includes('zh.wikipedia.org')) wikiCalled = true
+    return new Response('{}', { status: 200 })
+  }
+
+  const mockHostCtx = {
+    get(key: string) {
+      if (key === 'agentDefaultModel') {
+        return { currentSelection: () => ({ provider: 'deepseek', model: 'deepseek-chat' }) }
+      }
+      if (key === 'web') {
+        return {
+          async search() {
+            dshCalled = true
+            return { provider: 'deepseek', sources: [{ title: 'x', snippet: 'y' }] }
+          },
+        }
+      }
+      if (key === 'llm') {
+        return {
+          async *stream() {
+            yield { type: 'text-delta', text: '银发紫瞳的薇斯纳。' }
+            yield { type: 'finish', usage: { inputTokens: 80, outputTokens: 15 } }
+          },
+        }
+      }
+      return undefined
+    },
+  }
+
+  const optimizer = new DshPromptOptimizer(mockHostCtx as never, mockFetch)
+  const res = await optimizer.optimizePrompt({
+    target: 'image',
+    prompt: '薇斯纳',
+    webSearch: true,
+    webQuery: '薇斯纳',
+    webSources: ['moegirl'],
+  })
+  assert.equal(moegirlCalled, true)
+  assert.equal(dshCalled, false, 'Disabled DSH source must not be queried')
+  assert.equal(bingCalled, false, 'Disabled Bing source must not be queried')
+  assert.equal(wikiCalled, false, 'Disabled Wikipedia source must not be queried')
+  assert.equal(res.webReferences.length, 1)
+  assert.equal(res.webReferences[0]?.source, '萌娘百科')
+})

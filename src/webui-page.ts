@@ -358,6 +358,12 @@ export function renderWebUiHtml(): string {
               </label>
               <input type="text" id="videoOptWebQuery" class="hidden" placeholder="可选：指定角色/作品名（留空自动提取）" style="padding:3px 7px;font-size:11px;" />
             </div>
+            <div class="opt-row hidden" id="videoWebSourcesRow" style="flex-wrap:wrap;gap:8px;font-size:11px;color:var(--text-2);">
+              <label style="display:inline-flex;align-items:center;gap:3px;cursor:pointer;"><input type="checkbox" data-web-src="dsh" checked /> DSH搜索</label>
+              <label style="display:inline-flex;align-items:center;gap:3px;cursor:pointer;"><input type="checkbox" data-web-src="moegirl" checked /> 萌娘百科</label>
+              <label style="display:inline-flex;align-items:center;gap:3px;cursor:pointer;"><input type="checkbox" data-web-src="bing" checked /> Bing</label>
+              <label style="display:inline-flex;align-items:center;gap:3px;cursor:pointer;"><input type="checkbox" data-web-src="wikipedia" checked /> 维基百科</label>
+            </div>
             <div class="opt-meta">
               <span id="videoOptInfo">使用 DSH 已接入模型优化提示词（按点击计费）</span>
             </div>
@@ -496,6 +502,12 @@ export function renderWebUiHtml(): string {
                 <input type="checkbox" id="imageOptWeb" /> 🌐 联网查设定
               </label>
               <input type="text" id="imageOptWebQuery" class="hidden" placeholder="可选：指定角色/作品名（留空自动提取）" style="padding:3px 7px;font-size:11px;" />
+            </div>
+            <div class="opt-row hidden" id="imageWebSourcesRow" style="flex-wrap:wrap;gap:8px;font-size:11px;color:var(--text-2);">
+              <label style="display:inline-flex;align-items:center;gap:3px;cursor:pointer;"><input type="checkbox" data-web-src="dsh" checked /> DSH搜索</label>
+              <label style="display:inline-flex;align-items:center;gap:3px;cursor:pointer;"><input type="checkbox" data-web-src="moegirl" checked /> 萌娘百科</label>
+              <label style="display:inline-flex;align-items:center;gap:3px;cursor:pointer;"><input type="checkbox" data-web-src="bing" checked /> Bing</label>
+              <label style="display:inline-flex;align-items:center;gap:3px;cursor:pointer;"><input type="checkbox" data-web-src="wikipedia" checked /> 维基百科</label>
             </div>
             <div class="opt-meta">
               <span id="imageOptInfo">使用 DSH 已接入模型优化生图提示词</span>
@@ -648,6 +660,16 @@ export function renderWebUiHtml(): string {
       <label>默认提示词优化模型（来自 DSH） <button class="btn sm" id="refreshModelsBtn" type="button">↻ 刷新模型</button></label>
       <select id="setOptModel"></select>
       <span class="hint" id="dshModelStatusHint"></span>
+    </div>
+
+    <div class="field">
+      <label>联网查设定启用的搜索源 <span class="hint">可自由勾选任意组合</span></label>
+      <div style="display:flex;flex-wrap:wrap;gap:10px;padding:7px 9px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--bg-card);font-size:12px;">
+        <label style="display:inline-flex;align-items:center;gap:4px;cursor:pointer;"><input type="checkbox" data-web-src="dsh" checked /> DSH 原生搜索</label>
+        <label style="display:inline-flex;align-items:center;gap:4px;cursor:pointer;"><input type="checkbox" data-web-src="moegirl" checked /> 萌娘百科</label>
+        <label style="display:inline-flex;align-items:center;gap:4px;cursor:pointer;"><input type="checkbox" data-web-src="bing" checked /> Bing</label>
+        <label style="display:inline-flex;align-items:center;gap:4px;cursor:pointer;"><input type="checkbox" data-web-src="wikipedia" checked /> 维基百科</label>
+      </div>
     </div>
 
     <div class="field">
@@ -1048,11 +1070,53 @@ export function renderWebUiHtml(): string {
     return { provider: parts[0], model: parts.slice(1).join('::') };
   }
 
+  function getEnabledWebSources() {
+    if (state.settings && Array.isArray(state.settings.webSearchSources)) {
+      return state.settings.webSearchSources.slice();
+    }
+    return ['dsh', 'moegirl', 'bing', 'wikipedia'];
+  }
+
+  function syncWebSourceCheckboxes(sources) {
+    var set = {};
+    (sources || []).forEach(function (id) { set[id] = true; });
+    document.querySelectorAll('input[data-web-src]').forEach(function (cb) {
+      cb.checked = Boolean(set[cb.getAttribute('data-web-src')]);
+    });
+  }
+
+  document.querySelectorAll('input[data-web-src]').forEach(function (cb) {
+    cb.addEventListener('change', async function () {
+      var id = cb.getAttribute('data-web-src');
+      var cur = getEnabledWebSources();
+      if (cb.checked) {
+        if (cur.indexOf(id) < 0) cur.push(id);
+      } else {
+        cur = cur.filter(function (x) { return x !== id; });
+      }
+      syncWebSourceCheckboxes(cur);
+      if (state.settings) state.settings.webSearchSources = cur;
+      try {
+        var res = await apiFetch('/api/settings', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ webSearchSources: cur })
+        });
+        state.settings = res.settings;
+        syncWebSourceCheckboxes(res.settings.webSearchSources);
+      } catch (e) { showToast(e.message); }
+    });
+  });
+
   $('videoOptWeb').addEventListener('change', function () {
-    $('videoOptWebQuery').classList.toggle('hidden', !$('videoOptWeb').checked);
+    var on = $('videoOptWeb').checked;
+    $('videoOptWebQuery').classList.toggle('hidden', !on);
+    $('videoWebSourcesRow').classList.toggle('hidden', !on);
   });
   $('imageOptWeb').addEventListener('change', function () {
-    $('imageOptWebQuery').classList.toggle('hidden', !$('imageOptWeb').checked);
+    var on = $('imageOptWeb').checked;
+    $('imageOptWebQuery').classList.toggle('hidden', !on);
+    $('imageWebSourcesRow').classList.toggle('hidden', !on);
   });
 
   async function runPromptOptimization(target) {
@@ -1068,6 +1132,11 @@ export function renderWebUiHtml(): string {
     var style = $(isVideo ? 'videoOptStyle' : 'imageOptStyle').value;
     var webSearch = $(isVideo ? 'videoOptWeb' : 'imageOptWeb').checked;
     var webQuery = $(isVideo ? 'videoOptWebQuery' : 'imageOptWebQuery').value.trim();
+    var webSources = getEnabledWebSources();
+    if (webSearch && webSources.length === 0) {
+      showToast('请至少勾选一个联网搜索源');
+      return;
+    }
 
     btn.disabled = true;
     btn.textContent = webSearch ? '联网优化中…' : '优化中…';
@@ -1085,7 +1154,8 @@ export function renderWebUiHtml(): string {
           provider: chosen.provider,
           model: chosen.model,
           webSearch: webSearch,
-          webQuery: webQuery || undefined
+          webQuery: webQuery || undefined,
+          webSources: webSearch ? webSources : undefined
         })
       });
       if (isVideo) state.prevVideoPrompt = rawPrompt;
@@ -2161,6 +2231,7 @@ export function renderWebUiHtml(): string {
     $('setRpmSec').value = String(Math.round((s.rpmIntervalMs || 6000) / 1000));
     $('setPollSec').value = String(Math.round((s.pollIntervalMs || 4000) / 1000));
     $('setQueueFullRetries').value = String(s.queueFullMaxRetries || 20);
+    syncWebSourceCheckboxes(s.webSearchSources || ['dsh', 'moegirl', 'bing', 'wikipedia']);
     $('envKeyHint').textContent = s.hasEnvKeyFallback
       ? '✓ 已检测到环境变量 AGNES_API_KEY（Key 池为空时自动兜底）'
       : '提示：可在 platform.agnes-ai.cn 免费申请 API Key';
@@ -2249,6 +2320,7 @@ export function renderWebUiHtml(): string {
           rpmIntervalMs: Math.max(0, Number($('setRpmSec').value) || 0) * 1000,
           pollIntervalMs: Math.max(1, Number($('setPollSec').value) || 4) * 1000,
           queueFullMaxRetries: Math.min(60, Math.max(1, Number($('setQueueFullRetries').value) || 20)),
+          webSearchSources: getEnabledWebSources(),
           optimizerProvider: chosen.provider || '',
           optimizerModel: chosen.model || ''
         })

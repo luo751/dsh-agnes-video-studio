@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type { Context } from '@deepseek-ai/cordis'
 import { stripInvisibleChars } from './config.js'
-import type { DshModelOption, LlmUsageRecord, PromptOptimizeInput, WebReferenceItem } from './types.js'
+import type { DshModelOption, LlmUsageRecord, PromptOptimizeInput, WebReferenceItem, WebSearchSourceId } from './types.js'
 import { buildFallbackSearchQuery, isDshWebSearchAvailable, lookupVisualReference } from './web-lookup.js'
 
 interface DshLlmServiceLike {
@@ -371,7 +371,7 @@ export class DshPromptOptimizer {
 
   async optimizePrompt(
     input: PromptOptimizeInput,
-    fallbackRoute?: { provider?: string; model?: string },
+    fallbackRoute?: { provider?: string; model?: string; webSources?: readonly WebSearchSourceId[] },
     signal?: AbortSignal,
   ): Promise<{
     optimizedPrompt: string
@@ -429,7 +429,12 @@ export class DshPromptOptimizer {
         }
       }
       webQueryUsed = query
-      webReferences = await lookupVisualReference(query, { ctx: this.ctx, fetchImpl: this.fetchImpl })
+      const activeSources = input.webSources !== undefined ? input.webSources : fallbackRoute?.webSources
+      webReferences = await lookupVisualReference(query, {
+        ctx: this.ctx,
+        fetchImpl: this.fetchImpl,
+        sources: activeSources,
+      })
     }
 
     const { system, user } = buildOptimizerPrompts({ ...input, prompt: cleanPrompt }, webReferences)

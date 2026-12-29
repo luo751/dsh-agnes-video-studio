@@ -9,7 +9,23 @@ import type {
   MaskedKeyEntry,
   PublicStudioSettings,
   StudioSettings,
+  WebSearchSourceId,
 } from './types.js'
+
+export const ALL_WEB_SEARCH_SOURCES: readonly WebSearchSourceId[] = ['dsh', 'moegirl', 'bing', 'wikipedia']
+const VALID_WEB_SOURCES = new Set<WebSearchSourceId>(ALL_WEB_SEARCH_SOURCES)
+
+export function sanitizeWebSearchSources(raw: unknown): WebSearchSourceId[] {
+  if (!Array.isArray(raw)) return [...ALL_WEB_SEARCH_SOURCES]
+  const out: WebSearchSourceId[] = []
+  for (const item of raw) {
+    if (typeof item === 'string' && VALID_WEB_SOURCES.has(item as WebSearchSourceId)) {
+      const id = item as WebSearchSourceId
+      if (!out.includes(id)) out.push(id)
+    }
+  }
+  return out
+}
 
 export const AGNES_REGION_URLS: Record<'cn' | 'global', string> = {
   cn: 'https://apihub.agnes-ai.cn/v1',
@@ -83,6 +99,7 @@ export function createDefaultSettings(overrides?: Partial<StudioSettings>): Stud
     maxPollDurationMs: overrides?.maxPollDurationMs ?? 10 * 60 * 1000,
     maxRetries: overrides?.maxRetries ?? 3,
     queueFullMaxRetries: overrides?.queueFullMaxRetries ?? 20,
+    webSearchSources: overrides?.webSearchSources ? sanitizeWebSearchSources(overrides.webSearchSources) : [...ALL_WEB_SEARCH_SOURCES],
     optimizerProvider: overrides?.optimizerProvider ?? '',
     optimizerModel: overrides?.optimizerModel ?? '',
     standalone: overrides?.standalone ?? false,
@@ -192,6 +209,7 @@ export class ConfigManager {
       maxPollDurationMs,
       maxRetries,
       queueFullMaxRetries,
+      webSearchSources: raw.webSearchSources !== undefined ? sanitizeWebSearchSources(raw.webSearchSources) : [...ALL_WEB_SEARCH_SOURCES],
       optimizerProvider: typeof raw.optimizerProvider === 'string' ? raw.optimizerProvider.trim() : '',
       optimizerModel: typeof raw.optimizerModel === 'string' ? raw.optimizerModel.trim() : '',
       standalone: Boolean(raw.standalone),
@@ -247,6 +265,7 @@ export class ConfigManager {
     pollIntervalMs?: number
     maxRetries?: number
     queueFullMaxRetries?: number
+    webSearchSources?: WebSearchSourceId[]
     optimizerProvider?: string
     optimizerModel?: string
   }): StudioSettings {
@@ -349,6 +368,7 @@ export class ConfigManager {
       maxPollDurationMs: this.settings.maxPollDurationMs,
       maxRetries: this.settings.maxRetries,
       queueFullMaxRetries: this.settings.queueFullMaxRetries,
+      webSearchSources: [...this.settings.webSearchSources],
       optimizerProvider: this.settings.optimizerProvider,
       optimizerModel: this.settings.optimizerModel,
       ffmpegAvailable,

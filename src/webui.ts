@@ -296,6 +296,9 @@ export class AgnesWebUiServer {
           pollIntervalMs: typeof body.pollIntervalMs === 'number' ? body.pollIntervalMs : undefined,
           maxRetries: typeof body.maxRetries === 'number' ? body.maxRetries : undefined,
           queueFullMaxRetries: typeof body.queueFullMaxRetries === 'number' ? body.queueFullMaxRetries : undefined,
+          webSearchSources: Array.isArray(body.webSearchSources)
+            ? (body.webSearchSources as ('dsh' | 'moegirl' | 'bing' | 'wikipedia')[])
+            : undefined,
           optimizerProvider: typeof body.optimizerProvider === 'string' ? body.optimizerProvider : undefined,
           optimizerModel: typeof body.optimizerModel === 'string' ? body.optimizerModel : undefined,
         })
@@ -522,6 +525,7 @@ export class AgnesWebUiServer {
         const result = await this.optimizer.optimizePrompt(body, {
           provider: settings.optimizerProvider,
           model: settings.optimizerModel,
+          webSources: settings.webSearchSources,
         })
         const summary = this.store.recordLlmUsage(result.usage)
         this.broadcastSse({ type: 'usage:updated', data: summary })

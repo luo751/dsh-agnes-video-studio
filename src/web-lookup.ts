@@ -1,6 +1,6 @@
 import type { Context } from '@deepseek-ai/cordis'
-import { stripInvisibleChars } from './config.js'
-import type { WebReferenceItem } from './types.js'
+import { ALL_WEB_SEARCH_SOURCES, stripInvisibleChars } from './config.js'
+import type { WebReferenceItem, WebSearchSourceId } from './types.js'
 
 interface DshWebServiceLike {
   search?: (...args: unknown[]) => Promise<unknown>
@@ -222,10 +222,15 @@ export function buildFallbackSearchQuery(rawPrompt: string): string {
  */
 export async function lookupVisualReference(
   keyword: string,
-  options?: { ctx?: Context | null; fetchImpl?: typeof fetch },
+  options?: { ctx?: Context | null; fetchImpl?: typeof fetch; sources?: readonly WebSearchSourceId[] },
 ): Promise<WebReferenceItem[]> {
   const cleanKw = stripInvisibleChars(keyword).trim()
   if (!cleanKw) return []
+
+  const enabled = new Set<WebSearchSourceId>(
+    options?.sources !== undefined ? options.sources : ALL_WEB_SEARCH_SOURCES,
+  )
+  if (enabled.size === 0) return []
 
   const fetchImpl = options?.fetchImpl ?? globalThis.fetch
   const searchQuery = `${cleanKw} 角色 外貌 发型 服装 设定`
@@ -245,20 +250,21 @@ export async function lookupVisualReference(
   }
 
   const [dshRes, moegirlRes, bingRes, wikiRes] = await Promise.allSettled([
-    options?.ctx ? searchViaDshWeb(options.ctx, searchQuery, 4) : Promise.resolve([]),
-    searchMoegirl(cleanKw, fetchImpl),
-    searchBingCn(searchQuery, fetchImpl),
-    searchWikipediaZh(cleanKw, fetchImpl),
+    enabled.has('dsh') && options?.ctx ? searchViaDshWeb(options.ctx, searchQuery, 5) : Promise.resolve([]),
+    enabled.has('moegirl') ? searchMoegirl(cleanKw, fetchImpl) : Promise.resolve([]),
+    enabled.has('bing') ? searchBingCn(searchQuery, fetchImpl) : Promise.resolve([]),
+    enabled.has('wikipedia') ? searchWikipediaZh(cleanKw, fetchImpl) : Promise.resolve([]),
   ])
 
-  // Interleave top results from DSH search & Moegirlpedia first, then Bing & Wikipedia
+  // Interleave top results from enabled sources, then fill remaining slots up to 8
   if (dshRes.status === 'fulfilled') pushItems(dshRes.value, 3)
   if (moegirlRes.status === 'fulfilled') pushItems(moegirlRes.value, 3)
   if (bingRes.status === 'fulfilled') pushItems(bingRes.value, 2)
   if (wikiRes.status === 'fulfilled') pushItems(wikiRes.value, 2)
 
-  // Fill remaining slots up to 8 if any source had extra results
-  if (dshRes.status === 'fulfilled') pushItems(dshRes.value, 4)
+  if (dshRes.status === 'fulfilled') pushItems(dshRes.value, 5)
+  if (moegirlRes.status === 'fulfilled') pushItems(moegirlRes.value, 4)
   if (bingRes.status === 'fulfilled') pushItems(bingRes.value, 4)
+  if (wikiRes.status === 'fulfilled') pushItems(wikiRes.value, 4)
   return merged
 }
