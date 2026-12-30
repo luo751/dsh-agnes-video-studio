@@ -26,6 +26,13 @@ interface DshLlmServiceLike {
   }) => AsyncIterable<{
     type?: string
     text?: string
+    delta?: string
+    content?: string
+    reasoning?: string
+    error?: unknown
+    message?: string
+    finishReason?: string
+    finish_reason?: string
     usage?: {
       inputTokens?: number
       outputTokens?: number
@@ -290,6 +297,9 @@ export class DshPromptOptimizer {
     estimated: boolean
   }> {
     let text = ''
+    let reasoningChars = 0
+    let streamError = ''
+    let finishReason = ''
     let exactIn: number | undefined
     let exactOut: number | undefined
     let usedProvider = route?.provider ?? 'dsh'
@@ -306,16 +316,47 @@ export class DshPromptOptimizer {
       })) {
         if (signal?.aborted) throw new Error('已取消优化')
         if (!chunk) continue
-        if (chunk.type === 'text-delta' && typeof chunk.text === 'string') {
-          text += chunk.text
-        } else if (typeof chunk.text === 'string' && !chunk.type) {
-          text += chunk.text
+
+        if (chunk.type === 'error') {
+          const e = chunk.error
+          streamError =
+            typeof e === 'string'
+              ? e
+              : e && typeof e === 'object' && typeof (e as { message?: unknown }).message === 'string'
+                ? String((e as { message: string }).message)
+                : typeof chunk.message === 'string'
+                  ? chunk.message
+                  : '模型流返回错误'
+          continue
         }
+
+        if (chunk.type === 'reasoning-delta' || chunk.type === 'reasoning' || chunk.type === 'thinking-delta') {
+          const rText = typeof chunk.text === 'string' ? chunk.text : typeof chunk.delta === 'string' ? chunk.delta : typeof chunk.reasoning === 'string' ? chunk.reasoning : ''
+          reasoningChars += rText.length
+        } else if (chunk.type === 'text-delta' || chunk.type === 'text') {
+          const t = typeof chunk.text === 'string' ? chunk.text : typeof chunk.delta === 'string' ? chunk.delta : typeof chunk.content === 'string' ? chunk.content : ''
+          text += t
+        } else if (!chunk.type) {
+          const t = typeof chunk.text === 'string' ? chunk.text : typeof chunk.delta === 'string' ? chunk.delta : typeof chunk.content === 'string' ? chunk.content : ''
+          text += t
+        }
+
+        if (typeof chunk.finishReason === 'string' && chunk.finishReason) finishReason = chunk.finishReason
+        else if (typeof chunk.finish_reason === 'string' && chunk.finish_reason) finishReason = chunk.finish_reason
+
         const u = chunk.usage ?? chunk
         const cIn = u.inputTokens ?? u.promptTokens ?? u.prompt_tokens
         const cOut = u.outputTokens ?? u.completionTokens ?? u.completion_tokens
         if (typeof cIn === 'number' && cIn >= 0) exactIn = cIn
         if (typeof cOut === 'number' && cOut >= 0) exactOut = cOut
+      }
+      if (!text.trim() && streamError) {
+        throw new Error(`DSH 模型调用失败：${streamError}`)
+      }
+      if (!text.trim() && reasoningChars > 0) {
+        throw new Error(
+          `模型（${usedModel}）思考过程消耗完配额（约 ${reasoningChars} 字${finishReason ? `，finish=${finishReason}` : ''}）仍未输出正文，请重试或切换非思考模型`,
+        )
       }
     } else if (typeof llm.complete === 'function') {
       const res = await llm.complete({
@@ -415,7 +456,7 @@ export class DshPromptOptimizer {
               route,
               '从用户提示词中提取最核心的动漫/游戏/影视角色名或专有名词作为搜索关键词（不超过15字）。只输出关键词本身，不要解释、标点或引号。',
               cleanPrompt,
-              40,
+              512,
               signal,
             )
             extraIn += kwRes.inputTokens
@@ -438,7 +479,7 @@ export class DshPromptOptimizer {
     }
 
     const { system, user } = buildOptimizerPrompts({ ...input, prompt: cleanPrompt }, webReferences)
-    const mainRes = await this.runLlmOnce(llm, route, system, user, 420, signal)
+    const mainRes = await this.runLlmOnce(llm, route, system, user, 2048, signal)
 
     const optimizedPrompt = stripInvisibleChars(mainRes.text)
       .replace(/^["'“”「」`]+|["'“”「」`]+$/g, '')

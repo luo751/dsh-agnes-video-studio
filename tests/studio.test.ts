@@ -942,3 +942,47 @@ test('DshPromptOptimizer respects user-selected webSources subset (e.g. only moe
   assert.equal(res.webReferences.length, 1)
   assert.equal(res.webReferences[0]?.source, '萌娘百科')
 })
+
+test('DshPromptOptimizer gives thinking models 2048 maxTokens, handles reasoning-delta, and surfaces stream errors', async () => {
+  let seenMaxTokens = 0
+  const okCtx = {
+    get(key: string) {
+      if (key === 'agentDefaultModel') return { currentSelection: () => ({ provider: 'deepseek', model: 'deepseek-flash' }) }
+      if (key === 'llm') {
+        return {
+          async *stream(opts: { maxTokens?: number }) {
+            seenMaxTokens = opts.maxTokens ?? 0
+            yield { type: 'reasoning-delta', text: '正在分析检索到的薇斯纳角色设定...' }
+            yield { type: 'text-delta', text: '银发紫瞳的薇斯纳站在夕阳天台。' }
+            yield { type: 'finish', usage: { inputTokens: 310, outputTokens: 195 } }
+          },
+        }
+      }
+      return undefined
+    },
+  }
+  const okOpt = new DshPromptOptimizer(okCtx as never)
+  const okRes = await okOpt.optimizePrompt({ target: 'image', prompt: '薇斯纳' })
+  assert.equal(seenMaxTokens, 2048)
+  assert.equal(okRes.optimizedPrompt, '银发紫瞳的薇斯纳站在夕阳天台。')
+
+  // Stream error chunk should surface exact error message instead of generic empty prompt message
+  const errCtx = {
+    get(key: string) {
+      if (key === 'agentDefaultModel') return { currentSelection: () => ({ provider: 'deepseek', model: 'deepseek-flash' }) }
+      if (key === 'llm') {
+        return {
+          async *stream() {
+            yield { type: 'error', error: { message: 'upstream rate limit' } }
+          },
+        }
+      }
+      return undefined
+    },
+  }
+  const errOpt = new DshPromptOptimizer(errCtx as never)
+  await assert.rejects(
+    () => errOpt.optimizePrompt({ target: 'image', prompt: '薇斯纳' }),
+    /upstream rate limit/,
+  )
+})
