@@ -101,7 +101,7 @@ function decodeHtmlEntities(input: string): string {
     .replace(/&gt;/g, '>')
     .replace(/&quot;/g, '"')
     .replace(/&#39;/g, "'")
-    .replace(/&nbsp;/g, ' ')
+    .replace(/&(nbsp|ensp|emsp|thinsp);/g, ' ')
     .replace(/&#x([0-9a-fA-F]+);/g, (_, hex: string) => {
       const cp = Number.parseInt(hex, 16)
       return Number.isFinite(cp) ? String.fromCodePoint(cp) : ''
@@ -110,6 +110,20 @@ function decodeHtmlEntities(input: string): string {
       const cp = Number.parseInt(dec, 10)
       return Number.isFinite(cp) ? String.fromCodePoint(cp) : ''
     })
+}
+
+function isRelevantToKeyword(item: WebReferenceItem, keyword: string): boolean {
+  const kw = keyword.trim().toLowerCase()
+  if (!kw || kw.length <= 1) return true
+  const hay = `${item.title} ${item.snippet}`.toLowerCase().replace(/\s+/g, '')
+  const compactKw = kw.replace(/\s+/g, '')
+  if (hay.includes(compactKw)) return true
+  // For multi-word queries (e.g. "薇斯纳 原神"), require at least the primary token (first word) to match
+  const tokens = kw.split(/\s+/).filter(t => t.length >= 2)
+  if (tokens.length > 1) {
+    return tokens.some(t => hay.includes(t))
+  }
+  return false
 }
 
 function cleanSnippet(raw: string, maxLen = 240): string {
@@ -233,14 +247,18 @@ export async function lookupVisualReference(
   if (enabled.size === 0) return []
 
   const fetchImpl = options?.fetchImpl ?? globalThis.fetch
-  const searchQuery = `${cleanKw} 角色 外貌 发型 服装 设定`
+  // Bing CN degrades to single-character dictionary hits when cluttered with generic suffixes,
+  // whereas an exact-quoted entity query hits BWIKI / Baidu Baike character pages accurately.
+  const exactBingQuery = cleanKw.includes(' ') || cleanKw.includes('"') ? cleanKw : `"${cleanKw}"`
+  const dshSearchQuery = `${cleanKw} 角色 外貌 服装`
   const merged: WebReferenceItem[] = []
   const seen = new Set<string>()
 
-  const pushItems = (items: readonly WebReferenceItem[], maxTake: number): void => {
+  const pushItems = (items: readonly WebReferenceItem[], maxTake: number, requireMatch: boolean): void => {
     let taken = 0
     for (const item of items) {
       if (taken >= maxTake || merged.length >= 8) return
+      if (requireMatch && !isRelevantToKeyword(item, cleanKw)) continue
       const dedupeKey = `${item.title.toLowerCase()}::${item.snippet.slice(0, 40)}`
       if (seen.has(dedupeKey)) continue
       seen.add(dedupeKey)
@@ -250,21 +268,21 @@ export async function lookupVisualReference(
   }
 
   const [dshRes, moegirlRes, bingRes, wikiRes] = await Promise.allSettled([
-    enabled.has('dsh') && options?.ctx ? searchViaDshWeb(options.ctx, searchQuery, 5) : Promise.resolve([]),
+    enabled.has('dsh') && options?.ctx ? searchViaDshWeb(options.ctx, dshSearchQuery, 5) : Promise.resolve([]),
     enabled.has('moegirl') ? searchMoegirl(cleanKw, fetchImpl) : Promise.resolve([]),
-    enabled.has('bing') ? searchBingCn(searchQuery, fetchImpl) : Promise.resolve([]),
+    enabled.has('bing') ? searchBingCn(exactBingQuery, fetchImpl) : Promise.resolve([]),
     enabled.has('wikipedia') ? searchWikipediaZh(cleanKw, fetchImpl) : Promise.resolve([]),
   ])
 
-  // Interleave top results from enabled sources, then fill remaining slots up to 8
-  if (dshRes.status === 'fulfilled') pushItems(dshRes.value, 3)
-  if (moegirlRes.status === 'fulfilled') pushItems(moegirlRes.value, 3)
-  if (bingRes.status === 'fulfilled') pushItems(bingRes.value, 2)
-  if (wikiRes.status === 'fulfilled') pushItems(wikiRes.value, 2)
+  // Interleave relevant results from enabled sources first (filtering out single-char noise)
+  if (dshRes.status === 'fulfilled') pushItems(dshRes.value, 3, false)
+  if (moegirlRes.status === 'fulfilled') pushItems(moegirlRes.value, 3, true)
+  if (bingRes.status === 'fulfilled') pushItems(bingRes.value, 3, true)
+  if (wikiRes.status === 'fulfilled') pushItems(wikiRes.value, 2, true)
 
-  if (dshRes.status === 'fulfilled') pushItems(dshRes.value, 5)
-  if (moegirlRes.status === 'fulfilled') pushItems(moegirlRes.value, 4)
-  if (bingRes.status === 'fulfilled') pushItems(bingRes.value, 4)
-  if (wikiRes.status === 'fulfilled') pushItems(wikiRes.value, 4)
+  if (dshRes.status === 'fulfilled') pushItems(dshRes.value, 5, false)
+  if (moegirlRes.status === 'fulfilled') pushItems(moegirlRes.value, 4, true)
+  if (bingRes.status === 'fulfilled') pushItems(bingRes.value, 5, true)
+  if (wikiRes.status === 'fulfilled') pushItems(wikiRes.value, 4, true)
   return merged
 }

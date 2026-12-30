@@ -738,7 +738,7 @@ test('DshPromptOptimizer performs multi-source web lookup when webSearch is enab
     }
     assert.equal(json.webQueryUsed, '薇斯纳')
     assert.equal(json.webReferences.length, 2)
-    assert.ok(receivedUserMsg.includes('<web_reference>'))
+    assert.ok(receivedUserMsg.includes('联网参考资料'))
     assert.ok(receivedUserMsg.includes('银白色长发'))
     assert.ok(json.optimizedPrompt.includes('星纹长裙'))
     assert.equal(json.lastUsage.totalTokens, 262)
