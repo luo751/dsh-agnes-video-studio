@@ -1024,7 +1024,7 @@ export function renderWebUiHtml(): string {
     var defOpt = document.createElement('option');
     defOpt.value = '';
     var dm = state.llm && state.llm.defaultModel;
-    defOpt.textContent = dm ? ('跟随 DSH 默认 (' + dm.model + ')') : '跟随 DSH 默认模型';
+    defOpt.textContent = dm ? ('跟随 DSH 默认 (' + dm.provider + ' / ' + dm.model + ')') : '跟随 DSH 默认模型';
     selectEl.appendChild(defOpt);
 
     (state.llm.models || []).forEach(function (m) {

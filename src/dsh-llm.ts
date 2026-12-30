@@ -31,6 +31,7 @@ interface DshLlmServiceLike {
     reasoning?: string
     error?: unknown
     message?: string
+    reason?: string
     finishReason?: string
     finish_reason?: string
     usage?: {
@@ -380,6 +381,21 @@ export class DshPromptOptimizer {
 
         if (typeof chunk.finishReason === 'string' && chunk.finishReason) finishReason = chunk.finishReason
         else if (typeof chunk.finish_reason === 'string' && chunk.finish_reason) finishReason = chunk.finish_reason
+        else if (typeof chunk.reason === 'string' && chunk.reason) finishReason = chunk.reason
+
+        if (chunk.type === 'finish' && !text.trim()) {
+          const maybeErr = chunk.error ?? (chunk.reason === 'error' ? chunk.message : undefined)
+          if (maybeErr) {
+            streamError =
+              typeof maybeErr === 'string'
+                ? maybeErr
+                : typeof maybeErr === 'object' && typeof (maybeErr as { message?: unknown }).message === 'string'
+                  ? String((maybeErr as { message: string }).message)
+                  : streamError
+          } else {
+            text += extractTextField(rec)
+          }
+        }
 
         const u = chunk.usage ?? chunk
         const cIn = u.inputTokens ?? u.promptTokens ?? u.prompt_tokens
@@ -451,7 +467,12 @@ export class DshPromptOptimizer {
 
   async optimizePrompt(
     input: PromptOptimizeInput,
-    fallbackRoute?: { provider?: string; model?: string; webSources?: readonly WebSearchSourceId[] },
+    fallbackRoute?: {
+      provider?: string
+      model?: string
+      webSources?: readonly WebSearchSourceId[]
+      knownWorkingRoutes?: readonly DshModelOption[]
+    },
     signal?: AbortSignal,
   ): Promise<{
     optimizedPrompt: string
@@ -471,10 +492,31 @@ export class DshPromptOptimizer {
 
     const explicitProvider = input.provider?.trim() || fallbackRoute?.provider?.trim() || ''
     const explicitModel = input.model?.trim() || fallbackRoute?.model?.trim() || ''
-    const route: DshModelOption | null =
-      explicitProvider && explicitModel
-        ? { provider: explicitProvider, model: explicitModel }
-        : readDefaultDshModel(this.ctx) ?? (await discoverDshModels(this.ctx))[0] ?? null
+    const isPinnedByUser = Boolean(explicitProvider && explicitModel)
+    const knownWorking = fallbackRoute?.knownWorkingRoutes ?? []
+    const discovered = await discoverDshModels(this.ctx, knownWorking)
+    const defaultRoute = readDefaultDshModel(this.ctx)
+    const route: DshModelOption | null = isPinnedByUser
+      ? { provider: explicitProvider, model: explicitModel }
+      : defaultRoute ?? knownWorking[0] ?? discovered[0] ?? null
+
+    // Build ordered fallback candidate routes when user did not hard-pin a specific provider
+    // (e.g. if `deepseek-official/deepseek-flash` yields empty finish, auto-failover to `deepseek-account/deepseek-flash`).
+    const fallbackCandidates: DshModelOption[] = []
+    if (!isPinnedByUser && route) {
+      const seenKey = new Set<string>([`${route.provider}::${route.model}`])
+      const addCand = (r: DshModelOption): void => {
+        const k = `${r.provider}::${r.model}`
+        if (seenKey.has(k)) return
+        seenKey.add(k)
+        fallbackCandidates.push(r)
+      }
+      // 1. Known previously-working routes with the same model first, then other known working routes
+      for (const r of knownWorking) if (r.model === route.model) addCand(r)
+      for (const r of discovered) if (r.model === route.model) addCand(r)
+      for (const r of knownWorking) addCand(r)
+      for (const r of discovered) addCand(r)
+    }
 
     let extraIn = 0
     let extraOut = 0
@@ -518,25 +560,40 @@ export class DshPromptOptimizer {
     }
 
     const { system, user } = buildOptimizerPrompts({ ...input, prompt: cleanPrompt }, webReferences)
+    const cleanOut = (raw: string): string =>
+      stripInvisibleChars(raw).replace(/^["'“”「」`]+|["'“”「」`]+$/g, '').trim()
+
     let mainRes = await this.runLlmOnce(llm, route, system, user, 2048, signal)
+    let optimizedPrompt = cleanOut(mainRes.text)
 
-    let optimizedPrompt = stripInvisibleChars(mainRes.text)
-      .replace(/^["'“”「」`]+|["'“”「」`]+$/g, '')
-      .trim()
+    // Auto-failover across alternate discovered / previously-working DSH routes when following default
+    if (!optimizedPrompt && fallbackCandidates.length > 0) {
+      for (const alt of fallbackCandidates.slice(0, 3)) {
+        try {
+          const altRes = await this.runLlmOnce(llm, alt, system, user, 2048, signal)
+          const altText = cleanOut(altRes.text)
+          if (altText) {
+            mainRes = altRes
+            optimizedPrompt = altText
+            break
+          }
+        } catch {
+          // Try next fallback candidate
+        }
+      }
+    }
 
-    // Auto-retry once without explicit maxTokens (using DSH host default) if first stream returned empty
+    // Final retry once on the primary route without explicit maxTokens (using DSH host default)
     if (!optimizedPrompt) {
       const retryRes = await this.runLlmOnce(llm, route, system, user, undefined, signal)
       extraIn += mainRes.inputTokens
       extraOut += mainRes.outputTokens
       mainRes = retryRes
-      optimizedPrompt = stripInvisibleChars(mainRes.text)
-        .replace(/^["'“”「」`]+|["'“”「」`]+$/g, '')
-        .trim()
+      optimizedPrompt = cleanOut(mainRes.text)
     }
 
     if (!optimizedPrompt) {
-      throw new Error(`模型未返回有效提示词（${mainRes.diagnostics}, refs=${webReferences.length}），请重试或切换其他 DSH 模型`)
+      throw new Error(`模型未返回有效提示词（${mainRes.diagnostics}, refs=${webReferences.length}），请在下拉框手动切换到可用通道（如 deepseek-account）重试`)
     }
 
     const totalIn = mainRes.inputTokens + extraIn

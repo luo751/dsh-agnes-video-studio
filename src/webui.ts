@@ -522,10 +522,14 @@ export class AgnesWebUiServer {
       if (method === 'POST' && relPath === '/api/llm/optimize') {
         const body = await readJsonBody<PromptOptimizeInput>(req)
         const settings = this.config.getSettings()
+        const knownWorkingRoutes = this.store
+          .getLlmUsageSummary()
+          .byModel.map(m => ({ provider: m.provider, model: m.model }))
         const result = await this.optimizer.optimizePrompt(body, {
           provider: settings.optimizerProvider,
           model: settings.optimizerModel,
           webSources: settings.webSearchSources,
+          knownWorkingRoutes,
         })
         const summary = this.store.recordLlmUsage(result.usage)
         this.broadcastSse({ type: 'usage:updated', data: summary })

@@ -986,3 +986,39 @@ test('DshPromptOptimizer gives thinking models 2048 maxTokens, handles reasoning
     /upstream rate limit/,
   )
 })
+
+test('DshPromptOptimizer auto-fails over from empty default provider (deepseek-official) to working provider (deepseek-account)', async () => {
+  const attemptedProviders: string[] = []
+  const mockCtx = {
+    get(key: string) {
+      if (key === 'agentDefaultModel') {
+        return { currentSelection: () => ({ provider: 'deepseek-official', model: 'deepseek-flash' }) }
+      }
+      if (key === 'llm') {
+        return {
+          listProviders: () => ['deepseek-official', 'deepseek-account'],
+          listModels: () => ['deepseek-flash'],
+          async *stream(opts: { provider: string; model: string }) {
+            attemptedProviders.push(opts.provider)
+            if (opts.provider === 'deepseek-official') {
+              yield { type: 'finish' }
+              return
+            }
+            yield { type: 'text-delta', text: '至冬风仙薇斯纳立于暮色天台，长发飘逸。' }
+            yield { type: 'finish', usage: { inputTokens: 220, outputTokens: 48 } }
+          },
+        }
+      }
+      return undefined
+    },
+  }
+
+  const opt = new DshPromptOptimizer(mockCtx as never)
+  const res = await opt.optimizePrompt(
+    { target: 'image', prompt: '薇斯纳' },
+    { knownWorkingRoutes: [{ provider: 'deepseek-account', model: 'deepseek-flash' }] },
+  )
+  assert.deepEqual(attemptedProviders, ['deepseek-official', 'deepseek-account'])
+  assert.equal(res.usage.provider, 'deepseek-account')
+  assert.equal(res.optimizedPrompt, '至冬风仙薇斯纳立于暮色天台，长发飘逸。')
+})
