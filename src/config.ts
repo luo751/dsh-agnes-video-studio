@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { atomicWriteFileSync } from './fs-utils.js'
 import type {
   AgnesRegion,
   AspectRatio,
@@ -58,8 +59,17 @@ export function maskApiKey(key: string): string {
 export function normalizeBaseUrl(raw: string): string {
   const trimmed = raw.trim().replace(/\/+$/, '')
   if (!trimmed) return AGNES_REGION_URLS.cn
-  if (!/^https?:\/\//i.test(trimmed)) {
-    throw new Error('Base URL 必须以 http:// 或 https:// 开头')
+  let parsed: URL
+  try {
+    parsed = new URL(trimmed)
+  } catch {
+    throw new Error('Base URL 格式不合法，请输入有效的 http:// 或 https:// 地址')
+  }
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new Error('Base URL 仅支持 http:// 或 https:// 协议')
+  }
+  if (!parsed.hostname) {
+    throw new Error('Base URL 缺少有效主机名')
   }
   return trimmed
 }
@@ -78,18 +88,68 @@ export function resolveDefaultDataDir(): string {
   return path.join(os.homedir(), '.dsh', 'agnes-video-studio')
 }
 
-export function resolveDefaultOutputDir(): string {
-  return path.resolve(process.cwd(), 'agnes-videos')
+export function resolveDefaultOutputDir(dataDir?: string): string {
+  return path.join(path.resolve(dataDir ?? resolveDefaultDataDir()), 'media')
 }
 
-export function createDefaultSettings(overrides?: Partial<StudioSettings>): StudioSettings {
+function normalizePathForCompare(p: string): string {
+  const resolved = path.resolve(p).replace(/[\\/]+$/, '') || path.parse(path.resolve(p)).root
+  return process.platform === 'win32' ? resolved.toLowerCase() : resolved
+}
+
+function isFilesystemRoot(p: string): boolean {
+  const resolved = path.resolve(p)
+  return path.parse(resolved).root === resolved
+}
+
+/**
+ * Validates that an output directory is not a dangerous top-level root
+ * (filesystem root, user home directory root, or plugin config `dataDir` top-level).
+ */
+export function validateOutputDir(candidateDir: string, dataDir?: string): string {
+  const raw = String(candidateDir ?? '').trim()
+  if (!raw) {
+    throw new Error('本地保存目录不能为空')
+  }
+  if (raw.includes('\0')) {
+    throw new Error('本地保存目录包含非法字符')
+  }
+  const resolved = path.resolve(raw)
+  const realResolved = fs.existsSync(resolved) ? fs.realpathSync(resolved) : resolved
+
+  if (isFilesystemRoot(resolved) || isFilesystemRoot(realResolved)) {
+    throw new Error('本地保存目录不能设为系统根目录（如 / 或 C:\\）')
+  }
+
+  const homeDir = path.resolve(os.homedir())
+  const realHomeDir = fs.existsSync(homeDir) ? fs.realpathSync(homeDir) : homeDir
+  if (
+    normalizePathForCompare(resolved) === normalizePathForCompare(homeDir) ||
+    normalizePathForCompare(realResolved) === normalizePathForCompare(realHomeDir)
+  ) {
+    throw new Error('本地保存目录不能设为用户主目录根路径，请使用子目录')
+  }
+
+  const resolvedDataDir = path.resolve(dataDir ?? resolveDefaultDataDir())
+  const realDataDir = fs.existsSync(resolvedDataDir) ? fs.realpathSync(resolvedDataDir) : resolvedDataDir
+  if (
+    normalizePathForCompare(resolved) === normalizePathForCompare(resolvedDataDir) ||
+    normalizePathForCompare(realResolved) === normalizePathForCompare(realDataDir)
+  ) {
+    throw new Error('本地保存目录不能设为插件配置根目录（请使用子目录如 media）')
+  }
+
+  return resolved
+}
+
+export function createDefaultSettings(overrides?: Partial<StudioSettings>, dataDir?: string): StudioSettings {
   const envBase = process.env.AGNES_BASE_URL?.trim()
   const region: AgnesRegion = overrides?.region ?? (envBase ? 'custom' : 'cn')
   return {
     region,
     customBaseUrl: overrides?.customBaseUrl ?? envBase ?? '',
     keys: overrides?.keys ?? [],
-    outputDir: overrides?.outputDir ?? resolveDefaultOutputDir(),
+    outputDir: overrides?.outputDir ?? resolveDefaultOutputDir(dataDir),
     defaultModel: overrides?.defaultModel ?? DEFAULT_VIDEO_MODEL,
     defaultImageModel: overrides?.defaultImageModel ?? DEFAULT_IMAGE_MODEL,
     defaultSeconds: overrides?.defaultSeconds ?? 5,
@@ -99,6 +159,7 @@ export function createDefaultSettings(overrides?: Partial<StudioSettings>): Stud
     maxPollDurationMs: overrides?.maxPollDurationMs ?? 10 * 60 * 1000,
     maxRetries: overrides?.maxRetries ?? 3,
     queueFullMaxRetries: overrides?.queueFullMaxRetries ?? 20,
+    imageMaxConcurrency: overrides?.imageMaxConcurrency ?? 2,
     webSearchSources: overrides?.webSearchSources ? sanitizeWebSearchSources(overrides.webSearchSources) : [...ALL_WEB_SEARCH_SOURCES],
     optimizerProvider: overrides?.optimizerProvider ?? '',
     optimizerModel: overrides?.optimizerModel ?? '',
@@ -111,12 +172,20 @@ export class ConfigManager {
   readonly dataDir: string
   readonly configPath: string
   private settings: StudioSettings
+  private explicitOutputDirConfigured = false
 
   constructor(options?: { dataDir?: string; initial?: Partial<StudioSettings> }) {
     this.dataDir = path.resolve(options?.dataDir ?? resolveDefaultDataDir())
     this.configPath = path.join(this.dataDir, 'config.json')
-    this.settings = createDefaultSettings(options?.initial)
+    if (options?.initial?.outputDir?.trim()) {
+      this.explicitOutputDirConfigured = true
+    }
+    this.settings = this.sanitizeSettings(createDefaultSettings(options?.initial, this.dataDir))
     this.loadFromDisk()
+  }
+
+  hasExplicitOutputDir(): boolean {
+    return this.explicitOutputDirConfigured
   }
 
   private loadFromDisk(): void {
@@ -124,6 +193,9 @@ export class ConfigManager {
       if (!fs.existsSync(this.configPath)) return
       const raw = fs.readFileSync(this.configPath, 'utf8')
       const parsed = JSON.parse(raw) as Partial<StudioSettings>
+      if (typeof parsed.outputDir === 'string' && parsed.outputDir.trim()) {
+        this.explicitOutputDirConfigured = true
+      }
       this.settings = this.sanitizeSettings({ ...this.settings, ...parsed })
     } catch {
       // Keep default settings if disk config is missing or corrupted
@@ -131,17 +203,21 @@ export class ConfigManager {
   }
 
   private saveToDisk(): void {
-    fs.mkdirSync(this.dataDir, { recursive: true })
-    const tmpPath = `${this.configPath}.${process.pid}.tmp`
-    fs.writeFileSync(tmpPath, JSON.stringify(this.settings, null, 2), { encoding: 'utf8', mode: 0o600 })
-    fs.renameSync(tmpPath, this.configPath)
+    atomicWriteFileSync(this.configPath, JSON.stringify(this.settings, null, 2), { encoding: 'utf8', mode: 0o600 })
   }
 
   private sanitizeSettings(raw: Partial<StudioSettings>): StudioSettings {
-    const base = createDefaultSettings()
+    const base = createDefaultSettings(undefined, this.dataDir)
     const region: AgnesRegion =
       raw.region === 'cn' || raw.region === 'global' || raw.region === 'custom' ? raw.region : base.region
-    const customBaseUrl = typeof raw.customBaseUrl === 'string' ? raw.customBaseUrl.trim() : base.customBaseUrl
+    let customBaseUrl = typeof raw.customBaseUrl === 'string' ? raw.customBaseUrl.trim() : base.customBaseUrl
+    if (customBaseUrl) {
+      try {
+        customBaseUrl = normalizeBaseUrl(customBaseUrl)
+      } catch {
+        customBaseUrl = ''
+      }
+    }
     const defaultAspectRatio: AspectRatio =
       typeof raw.defaultAspectRatio === 'string' && VALID_ASPECT_RATIOS.has(raw.defaultAspectRatio as AspectRatio)
         ? (raw.defaultAspectRatio as AspectRatio)
@@ -170,6 +246,10 @@ export class ConfigManager {
       typeof raw.queueFullMaxRetries === 'number' && Number.isFinite(raw.queueFullMaxRetries)
         ? Math.min(60, Math.max(1, Math.round(raw.queueFullMaxRetries)))
         : base.queueFullMaxRetries
+    const imageMaxConcurrency =
+      typeof raw.imageMaxConcurrency === 'number' && Number.isFinite(raw.imageMaxConcurrency)
+        ? Math.min(6, Math.max(1, Math.round(raw.imageMaxConcurrency)))
+        : base.imageMaxConcurrency
 
     const keys: KeyEntry[] = Array.isArray(raw.keys)
       ? raw.keys
@@ -186,14 +266,20 @@ export class ConfigManager {
           }))
       : []
 
+    let outputDir = base.outputDir
+    if (typeof raw.outputDir === 'string' && raw.outputDir.trim()) {
+      try {
+        outputDir = validateOutputDir(raw.outputDir, this.dataDir)
+      } catch {
+        outputDir = base.outputDir
+      }
+    }
+
     return {
       region,
       customBaseUrl,
       keys,
-      outputDir:
-        typeof raw.outputDir === 'string' && raw.outputDir.trim()
-          ? path.resolve(raw.outputDir.trim())
-          : base.outputDir,
+      outputDir,
       defaultModel:
         typeof raw.defaultModel === 'string' && raw.defaultModel.trim()
           ? raw.defaultModel.trim()
@@ -209,6 +295,7 @@ export class ConfigManager {
       maxPollDurationMs,
       maxRetries,
       queueFullMaxRetries,
+      imageMaxConcurrency,
       webSearchSources: raw.webSearchSources !== undefined ? sanitizeWebSearchSources(raw.webSearchSources) : [...ALL_WEB_SEARCH_SOURCES],
       optimizerProvider: typeof raw.optimizerProvider === 'string' ? raw.optimizerProvider.trim() : '',
       optimizerModel: typeof raw.optimizerModel === 'string' ? raw.optimizerModel.trim() : '',
@@ -265,12 +352,20 @@ export class ConfigManager {
     pollIntervalMs?: number
     maxRetries?: number
     queueFullMaxRetries?: number
+    imageMaxConcurrency?: number
     webSearchSources?: WebSearchSourceId[]
     optimizerProvider?: string
     optimizerModel?: string
   }): StudioSettings {
-    if (patch.region === 'custom' && patch.customBaseUrl !== undefined) {
+    const nextRegion = patch.region ?? this.settings.region
+    if (patch.customBaseUrl !== undefined && patch.customBaseUrl.trim()) {
       normalizeBaseUrl(patch.customBaseUrl)
+    } else if (nextRegion === 'custom' && patch.customBaseUrl !== undefined) {
+      normalizeBaseUrl(patch.customBaseUrl)
+    }
+    if (patch.outputDir !== undefined) {
+      validateOutputDir(patch.outputDir, this.dataDir)
+      this.explicitOutputDirConfigured = true
     }
     this.settings = this.sanitizeSettings({ ...this.settings, ...patch })
     this.saveToDisk()
@@ -368,6 +463,7 @@ export class ConfigManager {
       maxPollDurationMs: this.settings.maxPollDurationMs,
       maxRetries: this.settings.maxRetries,
       queueFullMaxRetries: this.settings.queueFullMaxRetries,
+      imageMaxConcurrency: this.settings.imageMaxConcurrency,
       webSearchSources: [...this.settings.webSearchSources],
       optimizerProvider: this.settings.optimizerProvider,
       optimizerModel: this.settings.optimizerModel,

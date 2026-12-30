@@ -7,7 +7,7 @@ import type { AgnesClient } from './agnes-client.js'
 import type { ConfigManager } from './config.js'
 import { DshPromptOptimizer } from './dsh-llm.js'
 import type { AgnesJobQueue } from './queue.js'
-import { getMimeType, type StudioStore } from './store.js'
+import { getMimeType, MediaAccessError, type StudioStore } from './store.js'
 import type { ImageGenerationInput, PromptOptimizeInput, SsePayload, VideoGenerationInput } from './types.js'
 import { renderWebUiHtml } from './webui-page.js'
 
@@ -50,6 +50,31 @@ function readJsonBody<T = Record<string, unknown>>(req: IncomingMessage, maxByte
   })
 }
 
+function pipeFileStreamSafely(
+  req: IncomingMessage,
+  res: ServerResponse,
+  filePath: string,
+  options?: { start: number; end: number },
+): void {
+  const stream = options ? fs.createReadStream(filePath, options) : fs.createReadStream(filePath)
+  const cleanup = (): void => {
+    if (!stream.destroyed) {
+      stream.destroy()
+    }
+  }
+  req.once('aborted', cleanup)
+  res.once('close', cleanup)
+  stream.once('error', err => {
+    cleanup()
+    if (!res.headersSent) {
+      sendJson(res, 500, { error: `读取媒体文件失败：${err.message}` })
+    } else if (!res.writableEnded) {
+      res.destroy()
+    }
+  })
+  stream.pipe(res)
+}
+
 function streamFileWithRange(req: IncomingMessage, res: ServerResponse, filePath: string): void {
   const stat = fs.statSync(filePath)
   const fileSize = stat.size
@@ -58,7 +83,7 @@ function streamFileWithRange(req: IncomingMessage, res: ServerResponse, filePath
 
   if (range) {
     const match = /^bytes=(\d*)-(\d*)$/.exec(range.trim())
-    if (!match) {
+    if (!match || fileSize === 0) {
       res.writeHead(416, { 'Content-Range': `bytes */${fileSize}` })
       res.end()
       return
@@ -78,7 +103,7 @@ function streamFileWithRange(req: IncomingMessage, res: ServerResponse, filePath
       'Content-Type': mime,
       'Cache-Control': 'private, max-age=3600',
     })
-    fs.createReadStream(filePath, { start, end }).pipe(res)
+    pipeFileStreamSafely(req, res, filePath, { start, end })
     return
   }
 
@@ -88,7 +113,7 @@ function streamFileWithRange(req: IncomingMessage, res: ServerResponse, filePath
     'Content-Type': mime,
     'Cache-Control': 'private, max-age=3600',
   })
-  fs.createReadStream(filePath).pipe(res)
+  pipeFileStreamSafely(req, res, filePath)
 }
 
 function openFileInExplorer(filePath: string): void {
@@ -296,6 +321,7 @@ export class AgnesWebUiServer {
           pollIntervalMs: typeof body.pollIntervalMs === 'number' ? body.pollIntervalMs : undefined,
           maxRetries: typeof body.maxRetries === 'number' ? body.maxRetries : undefined,
           queueFullMaxRetries: typeof body.queueFullMaxRetries === 'number' ? body.queueFullMaxRetries : undefined,
+          imageMaxConcurrency: typeof body.imageMaxConcurrency === 'number' ? body.imageMaxConcurrency : undefined,
           webSearchSources: Array.isArray(body.webSearchSources)
             ? (body.webSearchSources as ('dsh' | 'moegirl' | 'bing' | 'wikipedia')[])
             : undefined,
@@ -367,6 +393,13 @@ export class AgnesWebUiServer {
         return
       }
 
+      // 6.5. Orphan Cache Cleanup
+      if (method === 'POST' && relPath === '/api/cache/cleanup') {
+        const result = this.store.cleanupOrphanCacheFiles(this.queue.getActiveImageJobRefPaths())
+        sendJson(res, 200, result)
+        return
+      }
+
       // 7. Video Tasks
       if (method === 'POST' && relPath === '/api/tasks') {
         const body = await readJsonBody<VideoGenerationInput>(req, 30 * 1024 * 1024)
@@ -422,12 +455,11 @@ export class AgnesWebUiServer {
       if (method === 'DELETE' && taskDeleteMatch?.[1]) {
         const taskId = decodeURIComponent(taskDeleteMatch[1])
         const removeFile = parsedUrl.searchParams.get('removeFile') === '1'
-        const ok = this.store.deleteTask(taskId, removeFile)
+        const ok = this.queue.deleteTask(taskId, removeFile)
         if (!ok) {
           sendJson(res, 404, { error: '任务不存在' })
           return
         }
-        this.broadcastSse({ type: 'task:deleted', data: { id: taskId } })
         sendJson(res, 200, { ok: true })
         return
       }
@@ -633,7 +665,9 @@ export class AgnesWebUiServer {
       sendJson(res, 404, { error: 'Not Found' })
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)
-      sendJson(res, 400, { error: msg })
+      const statusCode =
+        err instanceof MediaAccessError && relPath.startsWith('/api/media/') ? err.statusCode : 400
+      sendJson(res, statusCode, { error: msg })
     }
   }
 }

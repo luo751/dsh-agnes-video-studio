@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import fs from 'node:fs'
 import { AgnesApiError, AgnesClient, validateAndBuildImagePayload, validateAndBuildVideoPayload } from './agnes-client.js'
 import type { ConfigManager } from './config.js'
 import type { StudioStore } from './store.js'
@@ -38,6 +39,8 @@ function sleep(ms: number, signal?: AbortSignal): Promise<void> {
 export interface AgnesJobQueueOptions {
   queueFullBaseDelayMs?: number
   imageProgressTickMs?: number
+  imageMaxConcurrency?: number
+  imageMinIntervalMs?: number
 }
 
 export class AgnesJobQueue {
@@ -46,13 +49,20 @@ export class AgnesJobQueue {
   private readonly client: AgnesClient
   private readonly queueFullBaseDelayMs: number
   private readonly imageProgressTickMs: number
+  private readonly imageMaxConcurrencyOverride?: number
+  private readonly imageMinIntervalMs?: number
   private readonly listeners = new Set<(event: SsePayload) => void>()
   private readonly controllers = new Map<string, AbortController>()
   private readonly imageJobs = new Map<string, ImageJob>()
   private readonly imageControllers = new Map<string, AbortController>()
+  private readonly activeImageJobs = new Set<string>()
+  private readonly deletedTaskIds = new Set<string>()
+  private readonly deletedImageJobIds = new Set<string>()
 
   private processingQueue = false
   private lastSubmitAt = 0
+  private lastImageSubmitAt = 0
+  private imagePumpTimer: ReturnType<typeof setTimeout> | null = null
   private roundRobinCursor = 0
   private disposed = false
 
@@ -62,6 +72,8 @@ export class AgnesJobQueue {
     this.client = client ?? new AgnesClient()
     this.queueFullBaseDelayMs = options?.queueFullBaseDelayMs ?? 8000
     this.imageProgressTickMs = options?.imageProgressTickMs ?? 1200
+    this.imageMaxConcurrencyOverride = options?.imageMaxConcurrency
+    this.imageMinIntervalMs = options?.imageMinIntervalMs
   }
 
   subscribe(listener: (event: SsePayload) => void): () => void {
@@ -83,6 +95,10 @@ export class AgnesJobQueue {
 
   dispose(): void {
     this.disposed = true
+    if (this.imagePumpTimer) {
+      clearTimeout(this.imagePumpTimer)
+      this.imagePumpTimer = null
+    }
     for (const ctrl of this.controllers.values()) {
       try {
         ctrl.abort()
@@ -99,6 +115,7 @@ export class AgnesJobQueue {
       }
     }
     this.imageControllers.clear()
+    this.activeImageJobs.clear()
     this.listeners.clear()
   }
 
@@ -177,10 +194,28 @@ export class AgnesJobQueue {
       task.status = 'canceled'
       task.stageText = '已手动取消'
       task.updatedAt = Date.now()
-      this.store.upsertTask(task)
+      this.store.upsertTask(task, { immediate: true })
       this.emit({ type: 'task:updated', data: task })
     }
     return task
+  }
+
+  deleteTask(id: string, removeFile = false): boolean {
+    this.deletedTaskIds.add(id)
+    const ctrl = this.controllers.get(id)
+    if (ctrl) {
+      try {
+        ctrl.abort()
+      } catch {
+        // ignore
+      }
+      this.controllers.delete(id)
+    }
+    const ok = this.store.deleteTask(id, removeFile)
+    if (ok) {
+      this.emit({ type: 'task:deleted', data: { id } })
+    }
+    return ok
   }
 
   retryTask(id: string): VideoTask {
@@ -189,6 +224,7 @@ export class AgnesJobQueue {
     if (task.status === 'queued' || task.status === 'submitting' || task.status === 'polling' || task.status === 'downloading') {
       return task
     }
+    this.deletedTaskIds.delete(id)
     task.status = 'queued'
     task.progress = 0
     task.stageText = '重新排队中'
@@ -197,7 +233,7 @@ export class AgnesJobQueue {
     task.remoteVideoUrl = undefined
     task.retryCount = 0
     task.updatedAt = Date.now()
-    this.store.upsertTask(task)
+    this.store.upsertTask(task, { immediate: true })
     this.emit({ type: 'task:updated', data: task })
     void this.pumpQueue()
     return task
@@ -229,9 +265,21 @@ export class AgnesJobQueue {
     return { key: keys[0], waitMs: 0 }
   }
 
-  private updateTask(task: VideoTask, patch: Partial<VideoTask>): VideoTask {
+  private isTaskAlive(taskId: string): boolean {
+    if (this.disposed || this.deletedTaskIds.has(taskId)) return false
+    const existing = this.store.getTask(taskId)
+    return Boolean(existing && existing.status !== 'canceled')
+  }
+
+  private updateTask(task: VideoTask, patch: Partial<VideoTask>): VideoTask | null {
+    if (!this.isTaskAlive(task.id)) return null
+    const isCritical =
+      patch.status !== undefined ||
+      patch.localFilePath !== undefined ||
+      patch.error !== undefined ||
+      patch.remoteVideoId !== undefined
     Object.assign(task, patch, { updatedAt: Date.now() })
-    this.store.upsertTask(task)
+    this.store.upsertTask(task, { immediate: isCritical })
     this.emit({ type: 'task:updated', data: task })
     return task
   }
@@ -321,14 +369,16 @@ export class AgnesJobQueue {
         try {
           this.lastSubmitAt = Date.now()
           const result = await this.client.submitVideoTask(baseUrl, keyEntry.key, payload, controller.signal)
+          if (controller.signal.aborted || !this.isTaskAlive(task.id)) return
           this.config.markKeySuccess(keyEntry.id)
-          this.updateTask(task, {
+          const updated = this.updateTask(task, {
             status: 'polling',
             progress: 12,
             stageText: `云端队列已接收（${result.videoId.slice(0, 14)}）`,
             remoteVideoId: result.videoId,
             error: undefined,
           })
+          if (!updated) return
           // Hand off async polling so queue can advance to next queued video after RPM interval
           void this.pollAndDownload(task)
           return
@@ -465,6 +515,7 @@ export class AgnesJobQueue {
         }
 
         if (pollRes.status === 'succeeded' && pollRes.videoUrl) {
+          if (controller.signal.aborted || !this.isTaskAlive(task.id)) return
           this.updateTask(task, {
             status: 'downloading',
             progress: 92,
@@ -480,6 +531,15 @@ export class AgnesJobQueue {
             fullPath,
             controller.signal,
           )
+
+          if (controller.signal.aborted || !this.isTaskAlive(task.id)) {
+            try {
+              if (fs.existsSync(fullPath)) fs.unlinkSync(fullPath)
+            } catch {
+              // ignore cleanup error
+            }
+            return
+          }
 
           this.updateTask(task, {
             status: 'succeeded',
@@ -521,11 +581,62 @@ export class AgnesJobQueue {
     return this.imageJobs.get(id)
   }
 
-  private updateImageJob(job: ImageJob, patch: Partial<ImageJob>): ImageJob {
+  getActiveImageJobRefPaths(): string[] {
+    const out: string[] = []
+    for (const job of this.imageJobs.values()) {
+      if (job.status === 'queued' || job.status === 'generating' || job.status === 'saving') {
+        for (const ref of job.referenceImages ?? []) out.push(ref)
+      }
+    }
+    return out
+  }
+
+  private isImageJobAlive(jobId: string): boolean {
+    if (this.disposed || this.deletedImageJobIds.has(jobId)) return false
+    const existing = this.imageJobs.get(jobId)
+    return Boolean(existing && existing.status !== 'canceled')
+  }
+
+  private updateImageJob(job: ImageJob, patch: Partial<ImageJob>): ImageJob | null {
+    if (!this.isImageJobAlive(job.id)) return null
     Object.assign(job, patch, { updatedAt: Date.now() })
     this.imageJobs.set(job.id, job)
     this.emit({ type: 'imageJob:updated', data: job })
     return job
+  }
+
+  private pumpImageQueue(): void {
+    if (this.disposed) return
+    const settings = this.config.getSettings()
+    const maxConcurrency = Math.max(1, this.imageMaxConcurrencyOverride ?? settings.imageMaxConcurrency ?? 2)
+    const minInterval = Math.max(0, this.imageMinIntervalMs ?? settings.rpmIntervalMs ?? 0)
+
+    while (!this.disposed && this.activeImageJobs.size < maxConcurrency) {
+      const next = [...this.imageJobs.values()]
+        .filter(j => j.status === 'queued' && !this.activeImageJobs.has(j.id) && !this.deletedImageJobIds.has(j.id))
+        .sort((a, b) => a.createdAt - b.createdAt)[0]
+      if (!next) break
+
+      const elapsed = Date.now() - this.lastImageSubmitAt
+      if (this.lastImageSubmitAt > 0 && minInterval > 0 && elapsed < minInterval) {
+        const waitMs = minInterval - elapsed
+        this.updateImageJob(next, {
+          stageText: `生图节流排队中（约 ${Math.max(1, Math.ceil(waitMs / 1000))}s 后提交）`,
+        })
+        if (!this.imagePumpTimer) {
+          this.imagePumpTimer = setTimeout(() => {
+            this.imagePumpTimer = null
+            this.pumpImageQueue()
+          }, waitMs)
+          this.imagePumpTimer.unref?.()
+        }
+        break
+      }
+
+      this.lastImageSubmitAt = Date.now()
+      this.activeImageJobs.add(next.id)
+      void this.runImageJob(next)
+    }
   }
 
   enqueueImage(input: ImageGenerationInput): ImageJob {
@@ -563,7 +674,7 @@ export class AgnesJobQueue {
       if (oldest) this.imageJobs.delete(oldest.id)
     }
     this.emit({ type: 'imageJob:updated', data: job })
-    void this.runImageJob(job)
+    this.pumpImageQueue()
     return job
   }
 
@@ -572,12 +683,22 @@ export class AgnesJobQueue {
     if (!job) throw new Error('生图任务不存在')
     const ctrl = this.imageControllers.get(id)
     if (ctrl) {
-      ctrl.abort()
+      try {
+        ctrl.abort()
+      } catch {
+        // ignore
+      }
       this.imageControllers.delete(id)
     }
+    this.activeImageJobs.delete(id)
     if (job.status === 'queued' || job.status === 'generating' || job.status === 'saving') {
-      this.updateImageJob(job, { status: 'canceled', stageText: '已手动取消' })
+      job.status = 'canceled'
+      job.stageText = '已手动取消'
+      job.updatedAt = Date.now()
+      this.imageJobs.set(job.id, job)
+      this.emit({ type: 'imageJob:updated', data: job })
     }
+    this.pumpImageQueue()
     return job
   }
 
@@ -587,22 +708,36 @@ export class AgnesJobQueue {
     if (job.status === 'queued' || job.status === 'generating' || job.status === 'saving') {
       return job
     }
-    this.updateImageJob(job, {
-      status: 'queued',
-      progress: 8,
-      stageText: '重新排队生图中…',
-      error: undefined,
-      retryCount: 0,
-    })
-    void this.runImageJob(job)
+    this.deletedImageJobIds.delete(id)
+    job.status = 'queued'
+    job.progress = 8
+    job.stageText = '重新排队生图中…'
+    job.error = undefined
+    job.retryCount = 0
+    job.updatedAt = Date.now()
+    this.imageJobs.set(job.id, job)
+    this.emit({ type: 'imageJob:updated', data: job })
+    this.pumpImageQueue()
     return job
   }
 
   deleteImageJob(id: string): boolean {
+    this.deletedImageJobIds.add(id)
+    const ctrl = this.imageControllers.get(id)
+    if (ctrl) {
+      try {
+        ctrl.abort()
+      } catch {
+        // ignore
+      }
+      this.imageControllers.delete(id)
+    }
+    this.activeImageJobs.delete(id)
     const existed = this.imageJobs.delete(id)
     if (existed) {
       this.emit({ type: 'imageJob:deleted', data: { id } })
     }
+    this.pumpImageQueue()
     return existed
   }
 
@@ -716,7 +851,7 @@ export class AgnesJobQueue {
         }
       }
 
-      if (controller.signal.aborted || !usedKey) return
+      if (controller.signal.aborted || !usedKey || !this.isImageJobAlive(job.id)) return
 
       this.updateImageJob(job, {
         status: 'saving',
@@ -726,6 +861,7 @@ export class AgnesJobQueue {
 
       const savedIds: string[] = []
       for (const item of items ?? []) {
+        if (controller.signal.aborted || !this.isImageJobAlive(job.id)) return
         let buf: Buffer
         let ext = '.png'
         if (item.b64Json) {
@@ -737,6 +873,8 @@ export class AgnesJobQueue {
         } else {
           continue
         }
+
+        if (controller.signal.aborted || !this.isImageJobAlive(job.id)) return
 
         const file = this.store.saveFrameBuffer(buf, ext, job.mode === 'edit' ? 'edit' : 'img')
         const asset: ImageAsset = {
@@ -758,6 +896,8 @@ export class AgnesJobQueue {
         savedIds.push(asset.id)
       }
 
+      if (controller.signal.aborted || !this.isImageJobAlive(job.id)) return
+
       this.updateImageJob(job, {
         status: 'succeeded',
         progress: 100,
@@ -767,7 +907,7 @@ export class AgnesJobQueue {
       })
     } catch (err) {
       stopTicker()
-      if (controller.signal.aborted) return
+      if (controller.signal.aborted || !this.isImageJobAlive(job.id)) return
       const errMsg = err instanceof Error ? err.message : String(err)
       this.updateImageJob(job, {
         status: 'failed',
@@ -777,6 +917,8 @@ export class AgnesJobQueue {
     } finally {
       stopTicker()
       this.imageControllers.delete(job.id)
+      this.activeImageJobs.delete(job.id)
+      this.pumpImageQueue()
     }
   }
 

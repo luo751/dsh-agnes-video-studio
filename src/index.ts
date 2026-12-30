@@ -25,12 +25,25 @@ export {
   maskApiKey,
   normalizeBaseUrl,
   resolveBaseUrl,
+  resolveDefaultDataDir,
+  resolveDefaultOutputDir,
   stripInvisibleChars,
+  validateOutputDir,
 } from './config.js'
+export { atomicWriteFileSync } from './fs-utils.js'
 export { discoverDshModels, DshPromptOptimizer, estimateTokens, readDefaultDshModel } from './dsh-llm.js'
 export { buildFallbackSearchQuery, isDshWebSearchAvailable, lookupVisualReference } from './web-lookup.js'
 export { AgnesJobQueue } from './queue.js'
-export { assertPathInsideRoots, getMimeType, isPathInside, probeFfmpegAvailable, StudioStore } from './store.js'
+export {
+  assertPathInsideRoots,
+  assertSafeMediaFile,
+  getMimeType,
+  isAllowedMediaExt,
+  isPathInside,
+  MediaAccessError,
+  probeFfmpegAvailable,
+  StudioStore,
+} from './store.js'
 export { AgnesWebUiServer } from './webui.js'
 export type * from './types.js'
 
@@ -82,6 +95,7 @@ export function createStudioRuntime(options?: {
     dispose: async () => {
       optimizer.setContext(null)
       queue.dispose()
+      store.dispose()
       await webUi.stop()
     },
   }

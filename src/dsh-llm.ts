@@ -530,22 +530,31 @@ export class DshPromptOptimizer {
         if (cleanPrompt.length <= 24 || input.target === 'character') {
           query = buildFallbackSearchQuery(cleanPrompt)
         } else {
-          // Use a tiny extraction call so long prompts accurately locate the character / IP name
-          try {
-            const kwRes = await this.runLlmOnce(
-              llm,
-              route,
-              '从用户提示词中提取最核心的动漫/游戏/影视角色名或专有名词作为搜索关键词（不超过15字）。只输出关键词本身，不要解释、标点或引号。',
-              cleanPrompt,
-              512,
-              signal,
-            )
-            extraIn += kwRes.inputTokens
-            extraOut += kwRes.outputTokens
-            if (kwRes.estimated) anyEstimated = true
-            query = stripInvisibleChars(kwRes.text).replace(/^["'“”「」`]+|["'“”「」`]+$/g, '').slice(0, 32).trim()
-          } catch {
-            // Fall back to heuristic keyword extraction
+          // Use a compact extraction call with 1024 maxTokens (accommodates thinking models)
+          // and auto-failover across alternate DSH providers when primary returns empty/throws.
+          const kwSystem =
+            '从用户提示词中提取最核心的动漫/游戏/影视角色名或专有名词作为搜索关键词（不超过15字）。只输出关键词本身，不要解释、标点或引号。'
+          const extractCandidates: Array<DshModelOption | null> = [
+            route,
+            ...(!isPinnedByUser ? fallbackCandidates.slice(0, 3) : []),
+          ]
+          for (const cand of extractCandidates) {
+            try {
+              const kwRes = await this.runLlmOnce(llm, cand, kwSystem, cleanPrompt, 1024, signal)
+              extraIn += kwRes.inputTokens
+              extraOut += kwRes.outputTokens
+              if (kwRes.estimated) anyEstimated = true
+              const candidateQuery = stripInvisibleChars(kwRes.text)
+                .replace(/^["'“”「」`]+|["'“”「」`]+$/g, '')
+                .slice(0, 32)
+                .trim()
+              if (candidateQuery) {
+                query = candidateQuery
+                break
+              }
+            } catch {
+              // Try next fallback candidate before falling back to heuristic query
+            }
           }
           if (!query) query = buildFallbackSearchQuery(cleanPrompt)
         }

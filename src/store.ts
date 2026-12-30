@@ -1,8 +1,10 @@
 import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
+import { atomicWriteFileSync } from './fs-utils.js'
 import type {
   CharacterProfile,
   ImageAsset,
@@ -14,7 +16,7 @@ import type {
 
 const execFileAsync = promisify(execFile)
 
-const MIME_BY_EXT: Record<string, string> = {
+export const MIME_BY_EXT: Readonly<Record<string, string>> = {
   '.mp4': 'video/mp4',
   '.webm': 'video/webm',
   '.mov': 'video/quicktime',
@@ -29,6 +31,10 @@ const MIME_BY_EXT: Record<string, string> = {
   '.ogg': 'audio/ogg',
   '.aac': 'audio/aac',
 }
+
+const ALLOWED_MEDIA_EXTS = new Set<string>(Object.keys(MIME_BY_EXT))
+const BLOCKED_FILENAMES = new Set<string>(['config.json', 'history.json'])
+const BLOCKED_EXTS = new Set<string>(['.json', '.tmp', '.part', '.env', '.key', '.pem', '.txt', '.log'])
 
 const EXT_BY_MIME: Record<string, string> = {
   'image/png': '.png',
@@ -46,9 +52,55 @@ const EXT_BY_MIME: Record<string, string> = {
   'video/mp4': '.mp4',
 }
 
+export class MediaAccessError extends Error {
+  readonly statusCode: number
+
+  constructor(message: string, statusCode = 403) {
+    super(message)
+    this.name = 'MediaAccessError'
+    this.statusCode = statusCode
+  }
+}
+
 export function getMimeType(filePath: string): string {
   const ext = path.extname(filePath).toLowerCase()
   return MIME_BY_EXT[ext] ?? 'application/octet-stream'
+}
+
+export function isAllowedMediaExt(filePath: string): boolean {
+  const base = path.basename(filePath).toLowerCase()
+  if (BLOCKED_FILENAMES.has(base)) return false
+  const ext = path.extname(base)
+  if (!ext || BLOCKED_EXTS.has(ext)) return false
+  return ALLOWED_MEDIA_EXTS.has(ext)
+}
+
+function normalizePathKey(p: string): string {
+  const resolved = path.resolve(p).replace(/[\\/]+$/, '') || path.parse(path.resolve(p)).root
+  return process.platform === 'win32' ? resolved.toLowerCase() : resolved
+}
+
+function isDangerousRootDir(dir: string, dataDir: string): boolean {
+  const resolved = path.resolve(dir)
+  const realDir = fs.existsSync(resolved) ? fs.realpathSync(resolved) : resolved
+  if (path.parse(resolved).root === resolved || path.parse(realDir).root === realDir) return true
+
+  const home = path.resolve(os.homedir())
+  const realHome = fs.existsSync(home) ? fs.realpathSync(home) : home
+  if (normalizePathKey(resolved) === normalizePathKey(home) || normalizePathKey(realDir) === normalizePathKey(realHome)) {
+    return true
+  }
+
+  const resolvedData = path.resolve(dataDir)
+  const realData = fs.existsSync(resolvedData) ? fs.realpathSync(resolvedData) : resolvedData
+  if (
+    normalizePathKey(resolved) === normalizePathKey(resolvedData) ||
+    normalizePathKey(realDir) === normalizePathKey(realData)
+  ) {
+    return true
+  }
+
+  return false
 }
 
 export function isPathInside(candidatePath: string, rootDir: string): boolean {
@@ -59,7 +111,11 @@ export function isPathInside(candidatePath: string, rootDir: string): boolean {
 }
 
 export function assertPathInsideRoots(candidatePath: string, allowedRoots: readonly string[]): string {
-  const resolved = path.resolve(candidatePath)
+  const raw = String(candidatePath ?? '').trim()
+  if (!raw || raw.includes('\0')) {
+    throw new MediaAccessError('无效的文件路径', 400)
+  }
+  const resolved = path.resolve(raw)
   // Resolve symlinks if the file already exists
   const realCandidate = fs.existsSync(resolved) ? fs.realpathSync(resolved) : resolved
   for (const root of allowedRoots) {
@@ -69,7 +125,44 @@ export function assertPathInsideRoots(candidatePath: string, allowedRoots: reado
       return realCandidate
     }
   }
-  throw new Error('路径超出允许的工作目录边界')
+  throw new MediaAccessError('路径超出允许的工作目录边界', 403)
+}
+
+export function assertSafeMediaFile(
+  candidatePath: string,
+  allowedRoots: readonly string[],
+  options?: { mustExist?: boolean },
+): string {
+  const raw = String(candidatePath ?? '').trim()
+  if (!raw || raw.includes('\0')) {
+    throw new MediaAccessError('无效的媒体文件路径', 400)
+  }
+  if (!isAllowedMediaExt(raw)) {
+    throw new MediaAccessError('仅允许访问受支持的媒体文件类型，已拦截敏感或非媒体文件', 403)
+  }
+
+  const mustExist = options?.mustExist ?? true
+  const resolved = path.resolve(raw)
+  const exists = fs.existsSync(resolved)
+  if (mustExist && !exists) {
+    throw new MediaAccessError('文件不存在', 404)
+  }
+
+  const safePath = assertPathInsideRoots(resolved, allowedRoots)
+
+  // Re-validate after symlink resolution so a symlink `a.png -> config.json` cannot bypass the check
+  if (!isAllowedMediaExt(safePath)) {
+    throw new MediaAccessError('目标文件类型不受允许，已拦截访问', 403)
+  }
+
+  if (exists) {
+    const stat = fs.statSync(safePath)
+    if (!stat.isFile()) {
+      throw new MediaAccessError('目标路径不是常规文件', 403)
+    }
+  }
+
+  return safePath
 }
 
 export async function probeFfmpegAvailable(): Promise<boolean> {
@@ -86,17 +179,88 @@ export class StudioStore {
   readonly historyPath: string
   private getOutputDir: () => string
   private history: PersistedHistory
+  private legacyMediaRoots = new Set<string>()
+  private dirty = false
+  private flushTimer: ReturnType<typeof setTimeout> | null = null
+  private readonly saveDebounceMs: number
 
-  constructor(dataDir: string, getOutputDir: () => string) {
+  constructor(dataDir: string, getOutputDir: () => string, options?: { saveDebounceMs?: number }) {
     this.dataDir = path.resolve(dataDir)
     this.historyPath = path.join(this.dataDir, 'history.json')
     this.getOutputDir = getOutputDir
+    this.saveDebounceMs = options?.saveDebounceMs ?? 400
     this.history = { version: 1, tasks: [], images: [], characters: [], llmUsage: [] }
     this.load()
+    this.collectLegacyMediaRoots()
+  }
+
+  /**
+   * Extracts safe, read-only parent directories from existing local media files
+   * recorded in `history.json` so legacy users upgrading from older `cwd`-based
+   * output directories keep uninterrupted access to historical videos/images/portraits.
+   */
+  private collectLegacyMediaRoots(): void {
+    const candidates: string[] = []
+    for (const t of this.history.tasks) {
+      if (t.localFilePath) candidates.push(t.localFilePath)
+      if (t.firstFrame) candidates.push(t.firstFrame)
+      if (t.lastFrame) candidates.push(t.lastFrame)
+      for (const p of t.referenceImages ?? []) candidates.push(p)
+      for (const p of t.referenceAudios ?? []) candidates.push(p)
+    }
+    for (const img of this.history.images) {
+      if (img.localFilePath) candidates.push(img.localFilePath)
+      for (const p of img.referenceImages ?? []) candidates.push(p)
+    }
+    for (const ch of this.history.characters ?? []) {
+      for (const p of ch.referenceImages ?? []) candidates.push(p)
+    }
+
+    for (const raw of candidates) {
+      const trimmed = raw.trim()
+      if (!trimmed || /^https?:\/\//i.test(trimmed) || /^data:/i.test(trimmed)) continue
+      if (!isAllowedMediaExt(trimmed)) continue
+      try {
+        const resolved = path.resolve(trimmed)
+        if (!fs.existsSync(resolved)) continue
+        const real = fs.realpathSync(resolved)
+        if (!isAllowedMediaExt(real)) continue
+        if (!fs.statSync(real).isFile()) continue
+        const parentDir = path.dirname(real)
+        if (!isDangerousRootDir(parentDir, this.dataDir)) {
+          this.legacyMediaRoots.add(parentDir)
+        }
+      } catch {
+        // Ignore inaccessible legacy paths
+      }
+    }
+  }
+
+  /**
+   * Returns readable media roots ONLY — strictly excludes `this.dataDir` top-level
+   * (where `config.json` and `history.json` reside), filesystem roots, and `os.homedir()`.
+   */
+  getAllowedMediaRoots(): string[] {
+    const roots = new Map<string, string>()
+    const addRoot = (dir: string): void => {
+      const resolved = path.resolve(dir)
+      if (isDangerousRootDir(resolved, this.dataDir)) return
+      const key = normalizePathKey(resolved)
+      if (!roots.has(key)) roots.set(key, resolved)
+    }
+
+    addRoot(this.getOutputDir())
+    addRoot(path.join(this.dataDir, 'media'))
+    addRoot(path.join(this.dataDir, 'uploads'))
+    addRoot(path.join(this.dataDir, 'frames'))
+    for (const legacyDir of this.legacyMediaRoots) {
+      addRoot(legacyDir)
+    }
+    return [...roots.values()]
   }
 
   getAllowedRoots(): string[] {
-    return [this.dataDir, path.resolve(this.getOutputDir())]
+    return this.getAllowedMediaRoots()
   }
 
   private load(): void {
@@ -116,11 +280,95 @@ export class StudioStore {
     }
   }
 
-  private save(): void {
-    fs.mkdirSync(this.dataDir, { recursive: true })
-    const tmpPath = `${this.historyPath}.${process.pid}.tmp`
-    fs.writeFileSync(tmpPath, JSON.stringify(this.history, null, 2), 'utf8')
-    fs.renameSync(tmpPath, this.historyPath)
+  private writeHistoryNow(): void {
+    atomicWriteFileSync(this.historyPath, JSON.stringify(this.history, null, 2), 'utf8')
+    this.dirty = false
+  }
+
+  private save(immediate = true): void {
+    if (immediate) {
+      if (this.flushTimer) {
+        clearTimeout(this.flushTimer)
+        this.flushTimer = null
+      }
+      this.writeHistoryNow()
+      return
+    }
+    this.dirty = true
+    if (!this.flushTimer) {
+      this.flushTimer = setTimeout(() => {
+        this.flushTimer = null
+        if (this.dirty) {
+          try {
+            this.writeHistoryNow()
+          } catch {
+            // Retain dirty flag for next flush
+          }
+        }
+      }, this.saveDebounceMs)
+      this.flushTimer.unref?.()
+    }
+  }
+
+  flush(): void {
+    if (this.flushTimer) {
+      clearTimeout(this.flushTimer)
+      this.flushTimer = null
+    }
+    if (this.dirty) {
+      this.writeHistoryNow()
+    }
+  }
+
+  dispose(): void {
+    this.flush()
+  }
+
+  private collectReferencedLocalPathKeys(extraPaths: readonly string[] = []): Set<string> {
+    const refs = new Set<string>()
+    const addRef = (p?: string): void => {
+      if (!p) return
+      const trimmed = p.trim()
+      if (!trimmed || /^https?:\/\//i.test(trimmed) || /^data:/i.test(trimmed)) return
+      try {
+        const resolved = path.resolve(trimmed)
+        refs.add(normalizePathKey(resolved))
+        if (fs.existsSync(resolved)) {
+          refs.add(normalizePathKey(fs.realpathSync(resolved)))
+        }
+      } catch {
+        // ignore
+      }
+    }
+
+    for (const t of this.history.tasks) {
+      addRef(t.localFilePath)
+      addRef(t.firstFrame)
+      addRef(t.lastFrame)
+      for (const p of t.referenceImages ?? []) addRef(p)
+      for (const p of t.referenceAudios ?? []) addRef(p)
+    }
+    for (const img of this.history.images) {
+      addRef(img.localFilePath)
+      for (const p of img.referenceImages ?? []) addRef(p)
+    }
+    for (const ch of this.history.characters ?? []) {
+      for (const p of ch.referenceImages ?? []) addRef(p)
+    }
+    for (const p of extraPaths) addRef(p)
+    return refs
+  }
+
+  private isFileStillReferenced(filePath: string): boolean {
+    const refs = this.collectReferencedLocalPathKeys()
+    const resolved = path.resolve(filePath)
+    if (refs.has(normalizePathKey(resolved))) return true
+    try {
+      if (fs.existsSync(resolved) && refs.has(normalizePathKey(fs.realpathSync(resolved)))) return true
+    } catch {
+      // ignore
+    }
+    return false
   }
 
   listTasks(): VideoTask[] {
@@ -131,7 +379,7 @@ export class StudioStore {
     return this.history.tasks.find(t => t.id === id)
   }
 
-  upsertTask(task: VideoTask): VideoTask {
+  upsertTask(task: VideoTask, opts?: { immediate?: boolean }): VideoTask {
     const idx = this.history.tasks.findIndex(t => t.id === task.id)
     if (idx >= 0) {
       this.history.tasks[idx] = task
@@ -142,23 +390,24 @@ export class StudioStore {
     if (this.history.tasks.length > 500) {
       this.history.tasks = this.history.tasks.slice(0, 500)
     }
-    this.save()
+    this.save(opts?.immediate ?? true)
     return task
   }
 
   deleteTask(id: string, removeFile = false): boolean {
     const task = this.getTask(id)
     if (!task) return false
-    if (removeFile && task.localFilePath) {
+    const fileToDelete = task.localFilePath
+    this.history.tasks = this.history.tasks.filter(t => t.id !== id)
+    if (removeFile && fileToDelete && !this.isFileStillReferenced(fileToDelete)) {
       try {
-        const safe = assertPathInsideRoots(task.localFilePath, this.getAllowedRoots())
+        const safe = assertSafeMediaFile(fileToDelete, this.getAllowedMediaRoots(), { mustExist: false })
         if (fs.existsSync(safe)) fs.unlinkSync(safe)
       } catch {
         // Ignore file delete errors
       }
     }
-    this.history.tasks = this.history.tasks.filter(t => t.id !== id)
-    this.save()
+    this.save(true)
     return true
   }
 
@@ -167,7 +416,7 @@ export class StudioStore {
     if (!task) return undefined
     task.favorite = !task.favorite
     task.updatedAt = Date.now()
-    this.save()
+    this.save(true)
     return task
   }
 
@@ -184,23 +433,24 @@ export class StudioStore {
     if (this.history.images.length > 300) {
       this.history.images = this.history.images.slice(0, 300)
     }
-    this.save()
+    this.save(true)
     return asset
   }
 
   deleteImage(id: string, removeFile = false): boolean {
     const asset = this.getImage(id)
     if (!asset) return false
-    if (removeFile && asset.localFilePath) {
+    const fileToDelete = asset.localFilePath
+    this.history.images = this.history.images.filter(i => i.id !== id)
+    if (removeFile && fileToDelete && !this.isFileStillReferenced(fileToDelete)) {
       try {
-        const safe = assertPathInsideRoots(asset.localFilePath, this.getAllowedRoots())
+        const safe = assertSafeMediaFile(fileToDelete, this.getAllowedMediaRoots(), { mustExist: false })
         if (fs.existsSync(safe)) fs.unlinkSync(safe)
       } catch {
         // Ignore
       }
     }
-    this.history.images = this.history.images.filter(i => i.id !== id)
-    this.save()
+    this.save(true)
     return true
   }
 
@@ -208,7 +458,7 @@ export class StudioStore {
     const asset = this.getImage(id)
     if (!asset) return undefined
     asset.favorite = !asset.favorite
-    this.save()
+    this.save(true)
     return asset
   }
 
@@ -216,7 +466,7 @@ export class StudioStore {
     const list = this.history.llmUsage ?? []
     list.unshift(record)
     this.history.llmUsage = list.slice(0, 500)
-    this.save()
+    this.save(true)
     return this.getLlmUsageSummary()
   }
 
@@ -260,7 +510,7 @@ export class StudioStore {
 
   resetLlmUsage(): LlmUsageSummary {
     this.history.llmUsage = []
-    this.save()
+    this.save(true)
     return this.getLlmUsageSummary()
   }
 
@@ -286,9 +536,10 @@ export class StudioStore {
     if (!cleanAppearance && refs.length === 0) {
       throw new Error('请至少填写外貌特征词或上传 1 张角色立绘')
     }
+    const allowedRoots = this.getAllowedMediaRoots()
     for (const ref of refs) {
       if (!/^https?:\/\//i.test(ref)) {
-        assertPathInsideRoots(ref, this.getAllowedRoots())
+        assertSafeMediaFile(ref, allowedRoots, { mustExist: false })
       }
     }
 
@@ -321,7 +572,7 @@ export class StudioStore {
       list.unshift(profile)
     }
     this.history.characters = list.slice(0, 200)
-    this.save()
+    this.save(true)
     return profile
   }
 
@@ -330,8 +581,62 @@ export class StudioStore {
     const next = list.filter(c => c.id !== id)
     if (next.length === list.length) return false
     this.history.characters = next
-    this.save()
+    this.save(true)
     return true
+  }
+
+  /**
+   * Removes unreferenced media files from `uploads/` and `frames/` directories
+   * without touching any asset still referenced by tasks, images, characters,
+   * or in-flight jobs.
+   */
+  cleanupOrphanCacheFiles(extraReferencedPaths: readonly string[] = []): {
+    removedCount: number
+    freedBytes: number
+  } {
+    const refs = this.collectReferencedLocalPathKeys(extraReferencedPaths)
+    const outDir = path.resolve(this.getOutputDir())
+    const scanDirs = new Map<string, string>()
+    for (const d of [
+      path.join(outDir, 'uploads'),
+      path.join(outDir, 'frames'),
+      path.join(this.dataDir, 'uploads'),
+      path.join(this.dataDir, 'frames'),
+    ]) {
+      const key = normalizePathKey(d)
+      if (!scanDirs.has(key)) scanDirs.set(key, d)
+    }
+
+    let removedCount = 0
+    let freedBytes = 0
+    const allowedRoots = this.getAllowedMediaRoots()
+
+    for (const dir of scanDirs.values()) {
+      if (!fs.existsSync(dir)) continue
+      let entries: fs.Dirent[]
+      try {
+        entries = fs.readdirSync(dir, { withFileTypes: true })
+      } catch {
+        continue
+      }
+      for (const ent of entries) {
+        if (!ent.isFile()) continue
+        const full = path.join(dir, ent.name)
+        if (!isAllowedMediaExt(full)) continue
+        try {
+          const safe = assertSafeMediaFile(full, allowedRoots, { mustExist: true })
+          if (refs.has(normalizePathKey(full)) || refs.has(normalizePathKey(safe))) continue
+          const stat = fs.statSync(safe)
+          fs.unlinkSync(safe)
+          removedCount += 1
+          freedBytes += stat.size
+        } catch {
+          // Skip files that cannot be safely verified or removed
+        }
+      }
+    }
+
+    return { removedCount, freedBytes }
   }
 
   allocateVideoPath(taskId: string): { fullPath: string; fileName: string } {
@@ -364,7 +669,8 @@ export class StudioStore {
     if (buf.length === 0 || buf.length > maxBytes) {
       throw new Error(`文件大小超限（最大 ${Math.round(maxBytes / 1024 / 1024)}MB）`)
     }
-    const ext = EXT_BY_MIME[mime] ?? (originalName ? path.extname(originalName).toLowerCase() : '') ?? (kind === 'image' ? '.png' : '.mp3')
+    const rawExt = EXT_BY_MIME[mime] ?? (originalName ? path.extname(originalName).toLowerCase() : '')
+    const ext = ALLOWED_MEDIA_EXTS.has(rawExt) ? rawExt : (kind === 'image' ? '.png' : '.mp3')
     const dir = path.join(path.resolve(this.getOutputDir()), 'uploads')
     fs.mkdirSync(dir, { recursive: true })
     const fileName = `${kind}_${Date.now()}_${randomUUID().slice(0, 6)}${ext}`
@@ -376,7 +682,8 @@ export class StudioStore {
   saveFrameBuffer(buf: Buffer, ext = '.png', prefix = 'frame'): { fullPath: string; fileName: string; size: number } {
     const dir = path.join(path.resolve(this.getOutputDir()), 'frames')
     fs.mkdirSync(dir, { recursive: true })
-    const safeExt = ext.startsWith('.') ? ext : `.${ext}`
+    const candidateExt = (ext.startsWith('.') ? ext : `.${ext}`).toLowerCase()
+    const safeExt = ALLOWED_MEDIA_EXTS.has(candidateExt) ? candidateExt : '.png'
     const fileName = `${prefix}_${Date.now()}_${randomUUID().slice(0, 6)}${safeExt}`
     const fullPath = path.join(dir, fileName)
     fs.writeFileSync(fullPath, buf)
@@ -384,7 +691,7 @@ export class StudioStore {
   }
 
   /**
-   * Converts a local file path inside allowedRoots into a Base64 Data URI for
+   * Converts a local media file inside allowed media roots into a Base64 Data URI for
    * Agnes API inputs; passes http(s) URLs and existing data URIs through unchanged.
    */
   resolveMediaForApi(ref: string): string {
@@ -393,21 +700,14 @@ export class StudioStore {
     if (/^https?:\/\//i.test(trimmed) || /^data:(image|audio)\//i.test(trimmed)) {
       return trimmed
     }
-    const safePath = assertPathInsideRoots(trimmed, this.getAllowedRoots())
-    if (!fs.existsSync(safePath)) {
-      throw new Error(`本地参考文件不存在: ${path.basename(safePath)}`)
-    }
+    const safePath = assertSafeMediaFile(trimmed, this.getAllowedMediaRoots(), { mustExist: true })
     const mime = getMimeType(safePath)
     const buf = fs.readFileSync(safePath)
     return `data:${mime};base64,${buf.toString('base64')}`
   }
 
   resolveSafeLocalFile(filePath: string): string {
-    const safe = assertPathInsideRoots(filePath, this.getAllowedRoots())
-    if (!fs.existsSync(safe)) {
-      throw new Error('文件不存在')
-    }
-    return safe
+    return assertSafeMediaFile(filePath, this.getAllowedMediaRoots(), { mustExist: true })
   }
 
   async extractLastFrame(taskId: string): Promise<ImageAsset> {

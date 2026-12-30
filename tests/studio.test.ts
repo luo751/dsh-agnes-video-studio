@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
+import http from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
 import test from 'node:test'
+import vm from 'node:vm'
 import {
   AgnesClient,
   AgnesJobQueue,
@@ -12,6 +14,8 @@ import {
   ConfigManager,
   DshPromptOptimizer,
   maskApiKey,
+  normalizeBaseUrl,
+  resolveDefaultOutputDir,
   stripInvisibleChars,
   StudioStore,
   validateAndBuildImagePayload,
@@ -1021,4 +1025,567 @@ test('DshPromptOptimizer auto-fails over from empty default provider (deepseek-o
   assert.deepEqual(attemptedProviders, ['deepseek-official', 'deepseek-account'])
   assert.equal(res.usage.provider, 'deepseek-account')
   assert.equal(res.optimizedPrompt, '至冬风仙薇斯纳立于暮色天台，长发飘逸。')
+})
+
+test('P0 Security: /api/media/file blocks config.json, history.json, non-media extensions, and unsafe outputDir/protocols', async () => {
+  const tmp = makeTempDir()
+  const dataDir = path.join(tmp, 'data')
+  const outDir = path.join(dataDir, 'media')
+  const config = new ConfigManager({ dataDir, initial: { outputDir: outDir } })
+  config.addKey('sk-super-secret-plaintext-key-12345', '主Key')
+  const store = new StudioStore(config.dataDir, () => config.getSettings().outputDir)
+  // Ensure history.json exists on disk
+  store.resetLlmUsage()
+
+  // Create a non-media .txt and .json inside outputDir
+  fs.mkdirSync(outDir, { recursive: true })
+  const txtFile = path.join(outDir, 'secret.txt')
+  const jsonFile = path.join(outDir, 'dump.json')
+  fs.writeFileSync(txtFile, 'TOP_SECRET_TXT', 'utf8')
+  fs.writeFileSync(jsonFile, '{"secret":true}', 'utf8')
+
+  const client = new AgnesClient()
+  const queue = new AgnesJobQueue(config, store, client)
+  const webUi = new AgnesWebUiServer({ config, store, client, queue, isFfmpegAvailable: () => false })
+  const baseUrl = await webUi.start(0)
+
+  try {
+    // 1. config.json must NEVER be returned
+    const cfgRes = await fetch(`${baseUrl}api/media/file?path=${encodeURIComponent(config.configPath)}`)
+    assert.ok(cfgRes.status === 400 || cfgRes.status === 403, `Expected 400/403 for config.json, got ${cfgRes.status}`)
+    const cfgBody = await cfgRes.text()
+    assert.ok(!cfgBody.includes('sk-super-secret-plaintext-key-12345'), 'Plaintext API key must never leak')
+
+    // 2. history.json must NEVER be returned
+    const histRes = await fetch(`${baseUrl}api/media/file?path=${encodeURIComponent(store.historyPath)}`)
+    assert.ok(histRes.status === 400 || histRes.status === 403, `Expected 400/403 for history.json, got ${histRes.status}`)
+
+    // 3. Non-media extensions inside outputDir must be rejected
+    const txtRes = await fetch(`${baseUrl}api/media/file?path=${encodeURIComponent(txtFile)}`)
+    assert.ok(txtRes.status === 400 || txtRes.status === 403, `Expected 400/403 for .txt, got ${txtRes.status}`)
+    const jsonRes = await fetch(`${baseUrl}api/media/file?path=${encodeURIComponent(jsonFile)}`)
+    assert.ok(jsonRes.status === 400 || jsonRes.status === 403, `Expected 400/403 for .json, got ${jsonRes.status}`)
+
+    // 4. POST /api/settings rejects filesystem root, homedir, and dataDir top-level as outputDir
+    const fsRoot = path.parse(tmp).root
+    for (const badDir of [fsRoot, os.homedir(), dataDir]) {
+      const badRes = await fetch(`${baseUrl}api/settings`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ outputDir: badDir }),
+      })
+      assert.equal(badRes.status, 400, `Expected 400 for dangerous outputDir: ${badDir}`)
+    }
+
+    // 5. Reject file:// or non-http(s) customBaseUrl while allowing localhost HTTP proxy
+    assert.throws(() => normalizeBaseUrl('file:///etc/passwd'), /http:\/\/ 或 https:\/\//)
+    assert.equal(normalizeBaseUrl('http://127.0.0.1:8080/v1/'), 'http://127.0.0.1:8080/v1')
+    const badProtoRes = await fetch(`${baseUrl}api/settings`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ region: 'custom', customBaseUrl: 'file:///C:/Windows/win.ini' }),
+    })
+    assert.equal(badProtoRes.status, 400)
+  } finally {
+    queue.dispose()
+    store.dispose()
+    await webUi.stop()
+    fs.rmSync(tmp, { recursive: true, force: true })
+  }
+})
+
+test('P0 Security: WebUI script compiles cleanly, validates postMessage origin/tokens, and escapes dynamic HTML fields', () => {
+  const html = renderWebUiHtml()
+  const scriptMatch = /<script>([\s\S]*)<\/script>/.exec(html)
+  assert.ok(scriptMatch?.[1], 'Inline script must exist')
+  const script = scriptMatch[1]!
+
+  // Verify syntax via vm.Script & Function
+  assert.doesNotThrow(() => new vm.Script(script))
+  assert.doesNotThrow(() => new Function(script))
+
+  // Verify postMessage origin check and token whitelist exist
+  assert.ok(script.includes('if (ev.origin !== location.origin) return'), 'postMessage must enforce origin check')
+  assert.ok(script.includes('HOST_TOKEN_KEYS'), 'postMessage must enforce CSS token whitelist')
+  assert.ok(script.includes('isSafeCssTokenValue'), 'postMessage must validate CSS token values')
+  assert.ok(script.includes('function escapeHtml('), 'escapeHtml helper must exist')
+
+  // Static check: inspect every innerHTML assignment block to ensure dynamic fields are never raw-interpolated
+  const innerHtmlBlocks = [...script.matchAll(/\.innerHTML\s*=\s*([\s\S]*?);/g)].map(m => m[1] ?? '')
+  assert.ok(innerHtmlBlocks.length > 0, 'Expected innerHTML blocks to audit')
+  const combinedInnerHtml = innerHtmlBlocks.join('\n')
+  for (const forbidden of [
+    'k.lastError',
+    'k.keyMasked',
+    'k.label',
+    'statusText',
+    'j.model',
+    'j.size',
+    'j.aspectRatio',
+    't.model',
+    't.size',
+    't.aspectRatio',
+    'img.size',
+    'img.aspectRatio',
+  ]) {
+    assert.ok(!combinedInnerHtml.includes(forbidden), `${forbidden} must not be interpolated into innerHTML`)
+  }
+
+  // Extract and unit-test escapeHtml with an XSS payload
+  const escapeFnMatch = /function escapeHtml\(str\) \{[\s\S]*?\n  \}/.exec(script)
+  assert.ok(escapeFnMatch?.[0], 'escapeHtml implementation should be extractable')
+  const escapeHtml = new Function(`${escapeFnMatch[0]}; return escapeHtml;`)() as (s: string) => string
+  const xssPayload = '<img src=x onerror=alert(1)>"\'&'
+  const escaped = escapeHtml(xssPayload)
+  assert.ok(!escaped.includes('<img'), 'Angle brackets must be escaped')
+  assert.equal(escaped, '&lt;img src=x onerror=alert(1)&gt;&quot;&#39;&amp;')
+})
+
+test('P1 Reliability: default outputDir is pinned under dataDir/media independent of cwd, and legacy history media remains readable', async () => {
+  const tmp = makeTempDir()
+  const dataDir = path.join(tmp, 'plugin-data')
+  const legacyDir = path.join(tmp, 'old-cwd', 'agnes-videos')
+  const legacyFramesDir = path.join(legacyDir, 'frames')
+  const legacyVideoDir = path.join(legacyDir, '2026-12-29')
+  fs.mkdirSync(legacyFramesDir, { recursive: true })
+  fs.mkdirSync(legacyVideoDir, { recursive: true })
+
+  const legacyPng = path.join(legacyFramesDir, 'legacy_portrait.png')
+  const legacyMp4 = path.join(legacyVideoDir, 'agnes_old123.mp4')
+  const fakePng = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+  const fakeMp4 = Buffer.from('LEGACY_MP4_DATA')
+  fs.writeFileSync(legacyPng, fakePng)
+  fs.writeFileSync(legacyMp4, fakeMp4)
+
+  // Seed legacy history.json BEFORE constructing ConfigManager / StudioStore (no explicit outputDir in config.json)
+  fs.mkdirSync(dataDir, { recursive: true })
+  fs.writeFileSync(
+    path.join(dataDir, 'history.json'),
+    JSON.stringify({
+      version: 1,
+      tasks: [
+        {
+          id: 'legacy-vid-1',
+          createdAt: Date.now() - 10000,
+          updatedAt: Date.now() - 10000,
+          status: 'succeeded',
+          progress: 100,
+          stageText: '完成',
+          mode: 'text',
+          model: 'agnes-video-2.5-flash',
+          prompt: 'legacy video',
+          seconds: 5,
+          size: '720P',
+          aspectRatio: '16:9',
+          localFilePath: legacyMp4,
+          localFileName: 'agnes_old123.mp4',
+          fileSizeBytes: fakeMp4.length,
+          retryCount: 0,
+        },
+      ],
+      images: [
+        {
+          id: 'legacy-img-1',
+          createdAt: Date.now() - 10000,
+          prompt: 'legacy image',
+          model: 'agnes-image-2.5-flash',
+          size: '2K',
+          localFilePath: legacyPng,
+          localFileName: 'legacy_portrait.png',
+          fileSizeBytes: fakePng.length,
+        },
+      ],
+      characters: [
+        {
+          id: 'legacy-char-1',
+          createdAt: Date.now() - 10000,
+          updatedAt: Date.now() - 10000,
+          name: '老角色',
+          appearancePrompt: '银发',
+          referenceImages: [legacyPng],
+        },
+      ],
+      llmUsage: [],
+    }),
+    'utf8',
+  )
+
+  const config = new ConfigManager({ dataDir })
+  assert.equal(config.getSettings().outputDir, resolveDefaultOutputDir(dataDir))
+  assert.equal(config.getSettings().outputDir, path.join(path.resolve(dataDir), 'media'))
+
+  const store = new StudioStore(config.dataDir, () => config.getSettings().outputDir)
+  const client = new AgnesClient()
+  const queue = new AgnesJobQueue(config, store, client)
+  const webUi = new AgnesWebUiServer({ config, store, client, queue, isFfmpegAvailable: () => false })
+  const baseUrl = await webUi.start(0)
+
+  try {
+    // Legacy video, image, and character portrait file preview must all succeed with HTTP 200
+    const vidRes = await fetch(`${baseUrl}api/media/video/legacy-vid-1`)
+    assert.equal(vidRes.status, 200)
+    assert.deepEqual(Buffer.from(await vidRes.arrayBuffer()), fakeMp4)
+
+    const imgRes = await fetch(`${baseUrl}api/media/image/legacy-img-1`)
+    assert.equal(imgRes.status, 200)
+    assert.deepEqual(Buffer.from(await imgRes.arrayBuffer()), fakePng)
+
+    const fileRes = await fetch(`${baseUrl}api/media/file?path=${encodeURIComponent(legacyPng)}`)
+    assert.equal(fileRes.status, 200)
+
+    // Meanwhile config.json / history.json are STILL strictly blocked
+    const histRes = await fetch(`${baseUrl}api/media/file?path=${encodeURIComponent(store.historyPath)}`)
+    assert.equal(histRes.status, 403)
+  } finally {
+    queue.dispose()
+    store.dispose()
+    await webUi.stop()
+    fs.rmSync(tmp, { recursive: true, force: true })
+  }
+})
+
+test('P1 Reliability: deleting in-flight video task and image job aborts coroutines and prevents resurrection', async () => {
+  const tmp = makeTempDir()
+  const dataDir = path.join(tmp, 'data')
+  const config = new ConfigManager({
+    dataDir,
+    initial: { rpmIntervalMs: 0, pollIntervalMs: 30, maxRetries: 1 },
+  })
+  config.addKey('sk-abort-test-key', 'AbortKey')
+  const store = new StudioStore(config.dataDir, () => config.getSettings().outputDir)
+
+  let videoSubmitAborted = false
+  let imageGenAborted = false
+  let releaseVideoFetch!: () => void
+  let releaseImageFetch!: () => void
+  let videoStartedResolve!: () => void
+  let imageStartedResolve!: () => void
+  const videoStarted = new Promise<void>(r => { videoStartedResolve = r })
+  const imageStarted = new Promise<void>(r => { imageStartedResolve = r })
+
+  const tinyPngB64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
+
+  const mockFetch: typeof fetch = async (input, init) => {
+    const url = String(input)
+    if (url.endsWith('/v1/videos')) {
+      videoStartedResolve()
+      await new Promise<void>(resolve => {
+        releaseVideoFetch = resolve
+        init?.signal?.addEventListener('abort', () => {
+          videoSubmitAborted = true
+          resolve()
+        })
+      })
+      return new Response(JSON.stringify({ video_id: 'vid_ghost', status: 'queued' }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      })
+    }
+    if (url.endsWith('/v1/images/generations')) {
+      imageStartedResolve()
+      await new Promise<void>(resolve => {
+        releaseImageFetch = resolve
+        init?.signal?.addEventListener('abort', () => {
+          imageGenAborted = true
+          resolve()
+        })
+      })
+      return new Response(JSON.stringify({ data: [{ b64_json: tinyPngB64 }] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      })
+    }
+    return new Response('Not Found', { status: 404 })
+  }
+
+  const client = new AgnesClient(mockFetch)
+  const queue = new AgnesJobQueue(config, store, client, { imageProgressTickMs: 25 })
+  const webUi = new AgnesWebUiServer({ config, store, client, queue, isFfmpegAvailable: () => false })
+  const baseUrl = await webUi.start(0)
+
+  try {
+    // 1. Start video task, wait until submitting, then DELETE it via HTTP
+    const vRes = await fetch(`${baseUrl}api/tasks`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mode: 'text', prompt: '删除竞态视频测试', seconds: 5 }),
+    })
+    assert.equal(vRes.status, 201)
+    const { task } = (await vRes.json()) as { task: { id: string } }
+    await videoStarted
+
+    const delV = await fetch(`${baseUrl}api/tasks/${encodeURIComponent(task.id)}`, { method: 'DELETE' })
+    assert.equal(delV.status, 200)
+    releaseVideoFetch?.()
+
+    // 2. Start image job, wait until generating, then DELETE it via HTTP
+    const iRes = await fetch(`${baseUrl}api/image-jobs`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ mode: 'text', prompt: '删除竞态生图测试', size: '2K' }),
+    })
+    assert.equal(iRes.status, 201)
+    const { job } = (await iRes.json()) as { job: { id: string } }
+    await imageStarted
+
+    const delI = await fetch(`${baseUrl}api/image-jobs/${encodeURIComponent(job.id)}`, { method: 'DELETE' })
+    assert.equal(delI.status, 200)
+    releaseImageFetch?.()
+
+    // Give background tasks plenty of time to settle and verify neither resurrected
+    await new Promise(r => setTimeout(r, 120))
+    assert.equal(videoSubmitAborted, true, 'Deleting active video task must abort its AbortController')
+    assert.equal(imageGenAborted, true, 'Deleting active image job must abort its AbortController')
+    assert.equal(store.getTask(task.id), undefined, 'Deleted video task must not be resurrected into store')
+    assert.equal(queue.getImageJob(job.id), undefined, 'Deleted image job must not be resurrected into queue')
+    assert.equal(store.listImages().length, 0, 'Deleted image job must not save stray images')
+  } finally {
+    queue.dispose()
+    store.dispose()
+    await webUi.stop()
+    fs.rmSync(tmp, { recursive: true, force: true })
+  }
+})
+
+test('P1 Reliability: image queue enforces concurrency cap and minimum dispatch interval', async () => {
+  const tmp = makeTempDir()
+  const config = new ConfigManager({
+    dataDir: path.join(tmp, 'data'),
+    initial: { imageMaxConcurrency: 2, rpmIntervalMs: 0 },
+  })
+  config.addKey('sk-img-conc-key', 'ConcKey')
+  const store = new StudioStore(config.dataDir, () => config.getSettings().outputDir)
+
+  const tinyPngB64 = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
+  let inFlight = 0
+  let maxObservedInFlight = 0
+  const dispatchTimes: number[] = []
+
+  const mockFetch: typeof fetch = async input => {
+    if (String(input).endsWith('/v1/images/generations')) {
+      dispatchTimes.push(Date.now())
+      inFlight += 1
+      if (inFlight > maxObservedInFlight) maxObservedInFlight = inFlight
+      await new Promise(r => setTimeout(r, 110))
+      inFlight -= 1
+      return new Response(JSON.stringify({ data: [{ b64_json: tinyPngB64 }] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' },
+      })
+    }
+    return new Response('Not Found', { status: 404 })
+  }
+
+  const queue = new AgnesJobQueue(config, store, new AgnesClient(mockFetch), {
+    imageMaxConcurrency: 2,
+    imageMinIntervalMs: 40,
+    imageProgressTickMs: 50,
+  })
+
+  try {
+    const jobs = [1, 2, 3, 4].map(n =>
+      queue.enqueueImage({ mode: 'text', prompt: `并发限流生图 ${n}`, size: '2K' }),
+    )
+
+    const deadline = Date.now() + 5000
+    while (Date.now() < deadline) {
+      if (jobs.every(j => queue.getImageJob(j.id)?.status === 'succeeded')) break
+      await new Promise(r => setTimeout(r, 30))
+    }
+
+    assert.ok(jobs.every(j => queue.getImageJob(j.id)?.status === 'succeeded'), 'All 4 image jobs should succeed')
+    assert.ok(maxObservedInFlight <= 2, `Expected max concurrency <= 2, observed ${maxObservedInFlight}`)
+    assert.equal(dispatchTimes.length, 4)
+    assert.ok(
+      dispatchTimes[1]! - dispatchTimes[0]! >= 30,
+      `Expected interval throttling between submissions, delta=${dispatchTimes[1]! - dispatchTimes[0]!}ms`,
+    )
+  } finally {
+    queue.dispose()
+    store.dispose()
+    fs.rmSync(tmp, { recursive: true, force: true })
+  }
+})
+
+test('P1 Reliability: long prompt webSearch keyword extraction uses 1024 maxTokens and auto-fails over on empty primary provider', async () => {
+  const kwCalls: Array<{ provider: string; maxTokens?: number }> = []
+  let webQueryFetched = ''
+
+  const mockWebFetch: typeof fetch = async input => {
+    const url = String(input)
+    if (url.includes('zh.moegirl.org.cn')) {
+      webQueryFetched = decodeURIComponent(url)
+      return new Response(
+        JSON.stringify({
+          query: { search: [{ title: '薇斯纳', snippet: '金发青瞳，军装风披风。' }] },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      )
+    }
+    return new Response('{}', { status: 200 })
+  }
+
+  const mockCtx = {
+    get(key: string) {
+      if (key === 'agentDefaultModel') {
+        return { currentSelection: () => ({ provider: 'deepseek-official', model: 'deepseek-flash' }) }
+      }
+      if (key === 'llm') {
+        return {
+          listProviders: () => ['deepseek-official', 'deepseek-account'],
+          listModels: () => ['deepseek-flash'],
+          async *stream(opts: { provider: string; model: string; system?: string; maxTokens?: number }) {
+            const isKwExtraction = Boolean(opts.system?.includes('提取最核心'))
+            if (isKwExtraction) {
+              kwCalls.push({ provider: opts.provider, maxTokens: opts.maxTokens })
+              if (opts.provider === 'deepseek-official') {
+                yield { type: 'finish' }
+                return
+              }
+              yield { type: 'reasoning-delta', text: '分析长句里的角色名是薇斯纳' }
+              yield { type: 'text-delta', text: '薇斯纳' }
+              yield { type: 'finish', usage: { inputTokens: 60, outputTokens: 25 } }
+              return
+            }
+            if (opts.provider === 'deepseek-official') {
+              yield { type: 'finish' }
+              return
+            }
+            yield { type: 'text-delta', text: '暮色雪夜楼顶，金发青瞳身穿军装风披风的薇斯纳缓缓转身。' }
+            yield { type: 'finish', usage: { inputTokens: 180, outputTokens: 42 } }
+          },
+        }
+      }
+      return undefined
+    },
+  }
+
+  const opt = new DshPromptOptimizer(mockCtx as never, mockWebFetch)
+  const longPrompt = '暮色沉落时分，在城市高楼顶层的空旷雪地天台，薇斯纳独自站立随后轻盈旋身起舞的慢镜头画面'
+  assert.ok(longPrompt.length > 24)
+
+  const res = await opt.optimizePrompt(
+    {
+      target: 'video',
+      prompt: longPrompt,
+      webSearch: true,
+      webSources: ['moegirl'],
+    },
+    { knownWorkingRoutes: [{ provider: 'deepseek-account', model: 'deepseek-flash' }] },
+  )
+
+  assert.equal(kwCalls.length, 2, 'Keyword extraction should fail over from empty primary to fallback provider')
+  assert.equal(kwCalls[0]?.provider, 'deepseek-official')
+  assert.equal(kwCalls[0]?.maxTokens, 1024)
+  assert.equal(kwCalls[1]?.provider, 'deepseek-account')
+  assert.equal(kwCalls[1]?.maxTokens, 1024)
+  assert.equal(res.webQueryUsed, '薇斯纳')
+  assert.ok(webQueryFetched.includes('薇斯纳'))
+  assert.ok(res.optimizedPrompt.includes('金发青瞳'))
+})
+
+test('P2 Streaming & Persistence: premature Range client abort causes no crash, dispose() flushes pending writes, and orphan cleanup preserves referenced files', async () => {
+  const tmp = makeTempDir()
+  const dataDir = path.join(tmp, 'data')
+  const config = new ConfigManager({ dataDir })
+  const store = new StudioStore(config.dataDir, () => config.getSettings().outputDir, { saveDebounceMs: 60_000 })
+  const client = new AgnesClient()
+  const queue = new AgnesJobQueue(config, store, client)
+  const webUi = new AgnesWebUiServer({ config, store, client, queue, isFfmpegAvailable: () => false })
+  const baseUrl = await webUi.start(0)
+
+  try {
+    // 1. Range streaming with abrupt client socket destroy
+    const { fullPath, fileName } = store.allocateVideoPath('abort-stream')
+    const bigPayload = Buffer.alloc(512 * 1024, 0x41)
+    fs.writeFileSync(fullPath, bigPayload)
+    store.upsertTask({
+      id: 'abort-stream',
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+      status: 'succeeded',
+      progress: 100,
+      stageText: '完成',
+      mode: 'text',
+      model: 'agnes-video-2.5-flash',
+      prompt: 'stream abort test',
+      seconds: 5,
+      size: '720P',
+      aspectRatio: '16:9',
+      localFilePath: fullPath,
+      localFileName: fileName,
+      fileSizeBytes: bigPayload.length,
+      retryCount: 0,
+    })
+
+    await new Promise<void>(resolve => {
+      const parsed = new URL(`${baseUrl}api/media/video/abort-stream`)
+      const req = http.get(
+        {
+          hostname: parsed.hostname,
+          port: parsed.port,
+          path: parsed.pathname,
+          headers: { Range: 'bytes=0-524287' },
+        },
+        res => {
+          res.once('data', () => {
+            req.destroy()
+            resolve()
+          })
+        },
+      )
+      req.on('error', () => resolve())
+    })
+
+    // Server must remain completely healthy after aborted stream
+    const followUp = await fetch(`${baseUrl}api/media/video/abort-stream`, {
+      headers: { Range: 'bytes=0-15' },
+    })
+    assert.equal(followUp.status, 206)
+    assert.equal((await followUp.text()).length, 16)
+
+    // 2. Orphan cache cleanup deletes unreferenced upload while keeping character portrait
+    const tinyPng = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII='
+    const kept = store.saveUploadedBase64(tinyPng, 'image', 'kept.png')
+    const orphan = store.saveUploadedBase64(tinyPng, 'image', 'orphan.png')
+    store.upsertCharacter({ name: '保留角色', appearancePrompt: '测试', referenceImages: [kept.fullPath] })
+
+    const cleanRes = await fetch(`${baseUrl}api/cache/cleanup`, { method: 'POST' })
+    assert.equal(cleanRes.status, 200)
+    const cleanJson = (await cleanRes.json()) as { removedCount: number; freedBytes: number }
+    assert.equal(cleanJson.removedCount, 1)
+    assert.equal(fs.existsSync(kept.fullPath), true, 'Referenced character portrait must be kept')
+    assert.equal(fs.existsSync(orphan.fullPath), false, 'Unreferenced orphan upload must be removed')
+
+    // 3. Debounced write (immediate: false) is flushed on store.dispose()
+    store.upsertTask(
+      {
+        id: 'debounced-task',
+        createdAt: Date.now(),
+        updatedAt: Date.now(),
+        status: 'polling',
+        progress: 42,
+        stageText: '轮询中',
+        mode: 'text',
+        model: 'agnes-video-2.5-flash',
+        prompt: 'debounced persist check',
+        seconds: 5,
+        size: '720P',
+        aspectRatio: '16:9',
+        retryCount: 0,
+      },
+      { immediate: false },
+    )
+    const beforeDispose = fs.readFileSync(store.historyPath, 'utf8')
+    assert.ok(!beforeDispose.includes('debounced-task'), 'Debounced write should not have flushed yet with 60s debounce')
+
+    store.dispose()
+    const afterDispose = fs.readFileSync(store.historyPath, 'utf8')
+    assert.ok(afterDispose.includes('debounced-task'), 'dispose() must flush pending history writes to disk')
+  } finally {
+    queue.dispose()
+    store.dispose()
+    await webUi.stop()
+    fs.rmSync(tmp, { recursive: true, force: true })
+  }
 })

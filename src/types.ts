@@ -118,6 +118,7 @@ export interface StudioSettings {
   maxPollDurationMs: number
   maxRetries: number
   queueFullMaxRetries: number
+  imageMaxConcurrency: number
   webSearchSources: WebSearchSourceId[]
   optimizerProvider: string
   optimizerModel: string
@@ -141,6 +142,7 @@ export interface PublicStudioSettings {
   maxPollDurationMs: number
   maxRetries: number
   queueFullMaxRetries: number
+  imageMaxConcurrency: number
   webSearchSources: WebSearchSourceId[]
   optimizerProvider: string
   optimizerModel: string

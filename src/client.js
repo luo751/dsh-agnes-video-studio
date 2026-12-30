@@ -126,6 +126,7 @@ window.__ModuleLoader__.load({
 
       var sendTheme = function () {
         try {
+          if (typeof location === 'undefined' || !location.origin || location.origin === 'null') return
           if (iframeRef.current && iframeRef.current.contentWindow) {
             iframeRef.current.contentWindow.postMessage(
               {
@@ -133,7 +134,7 @@ window.__ModuleLoader__.load({
                 theme: detectHostTheme(),
                 tokens: readHostTokens(),
               },
-              typeof location !== 'undefined' ? location.origin : '*',
+              location.origin,
             )
           }
         } catch (e) {
