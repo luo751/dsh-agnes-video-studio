@@ -80,6 +80,13 @@ function normalizePathKey(p: string): string {
   return process.platform === 'win32' ? resolved.toLowerCase() : resolved
 }
 
+function isPathAncestorOrEqual(candidateAncestor: string, targetPath: string): boolean {
+  const anc = normalizePathKey(candidateAncestor)
+  const tgt = normalizePathKey(targetPath)
+  const rel = path.relative(anc, tgt)
+  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel))
+}
+
 function isDangerousRootDir(dir: string, dataDir: string): boolean {
   const resolved = path.resolve(dir)
   const realDir = fs.existsSync(resolved) ? fs.realpathSync(resolved) : resolved
@@ -93,10 +100,7 @@ function isDangerousRootDir(dir: string, dataDir: string): boolean {
 
   const resolvedData = path.resolve(dataDir)
   const realData = fs.existsSync(resolvedData) ? fs.realpathSync(resolvedData) : resolvedData
-  if (
-    normalizePathKey(resolved) === normalizePathKey(resolvedData) ||
-    normalizePathKey(realDir) === normalizePathKey(realData)
-  ) {
+  if (isPathAncestorOrEqual(resolved, resolvedData) || isPathAncestorOrEqual(realDir, realData)) {
     return true
   }
 

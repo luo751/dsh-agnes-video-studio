@@ -102,9 +102,16 @@ function isFilesystemRoot(p: string): boolean {
   return path.parse(resolved).root === resolved
 }
 
+function isPathAncestorOrEqual(candidateAncestor: string, targetPath: string): boolean {
+  const anc = normalizePathForCompare(candidateAncestor)
+  const tgt = normalizePathForCompare(targetPath)
+  const rel = path.relative(anc, tgt)
+  return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel))
+}
+
 /**
  * Validates that an output directory is not a dangerous top-level root
- * (filesystem root, user home directory root, or plugin config `dataDir` top-level).
+ * (filesystem root, user home directory root, or plugin config `dataDir` itself / any ancestor of `dataDir`).
  */
 export function validateOutputDir(candidateDir: string, dataDir?: string): string {
   const raw = String(candidateDir ?? '').trim()
@@ -133,10 +140,10 @@ export function validateOutputDir(candidateDir: string, dataDir?: string): strin
   const resolvedDataDir = path.resolve(dataDir ?? resolveDefaultDataDir())
   const realDataDir = fs.existsSync(resolvedDataDir) ? fs.realpathSync(resolvedDataDir) : resolvedDataDir
   if (
-    normalizePathForCompare(resolved) === normalizePathForCompare(resolvedDataDir) ||
-    normalizePathForCompare(realResolved) === normalizePathForCompare(realDataDir)
+    isPathAncestorOrEqual(resolved, resolvedDataDir) ||
+    isPathAncestorOrEqual(realResolved, realDataDir)
   ) {
-    throw new Error('本地保存目录不能设为插件配置根目录（请使用子目录如 media）')
+    throw new Error('本地保存目录不能设为插件配置根目录或其上级目录（请使用子目录如 media）')
   }
 
   return resolved

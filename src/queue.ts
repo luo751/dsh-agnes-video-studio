@@ -36,6 +36,18 @@ function sleep(ms: number, signal?: AbortSignal): Promise<void> {
   })
 }
 
+const MAX_DELETED_ID_TOMBSTONES = 1000
+
+function rememberDeletedId(set: Set<string>, id: string, limit = MAX_DELETED_ID_TOMBSTONES): void {
+  if (set.has(id)) set.delete(id)
+  set.add(id)
+  while (set.size > limit) {
+    const oldest = set.values().next().value
+    if (oldest === undefined) break
+    set.delete(oldest)
+  }
+}
+
 export interface AgnesJobQueueOptions {
   queueFullBaseDelayMs?: number
   imageProgressTickMs?: number
@@ -116,6 +128,8 @@ export class AgnesJobQueue {
     }
     this.imageControllers.clear()
     this.activeImageJobs.clear()
+    this.deletedTaskIds.clear()
+    this.deletedImageJobIds.clear()
     this.listeners.clear()
   }
 
@@ -201,7 +215,7 @@ export class AgnesJobQueue {
   }
 
   deleteTask(id: string, removeFile = false): boolean {
-    this.deletedTaskIds.add(id)
+    rememberDeletedId(this.deletedTaskIds, id)
     const ctrl = this.controllers.get(id)
     if (ctrl) {
       try {
@@ -722,7 +736,7 @@ export class AgnesJobQueue {
   }
 
   deleteImageJob(id: string): boolean {
-    this.deletedImageJobIds.add(id)
+    rememberDeletedId(this.deletedImageJobIds, id)
     const ctrl = this.imageControllers.get(id)
     if (ctrl) {
       try {

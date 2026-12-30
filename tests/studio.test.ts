@@ -1066,9 +1066,9 @@ test('P0 Security: /api/media/file blocks config.json, history.json, non-media e
     const jsonRes = await fetch(`${baseUrl}api/media/file?path=${encodeURIComponent(jsonFile)}`)
     assert.ok(jsonRes.status === 400 || jsonRes.status === 403, `Expected 400/403 for .json, got ${jsonRes.status}`)
 
-    // 4. POST /api/settings rejects filesystem root, homedir, and dataDir top-level as outputDir
+    // 4. POST /api/settings rejects filesystem root, homedir, dataDir top-level, and any ancestor of dataDir (e.g. ~/.dsh)
     const fsRoot = path.parse(tmp).root
-    for (const badDir of [fsRoot, os.homedir(), dataDir]) {
+    for (const badDir of [fsRoot, os.homedir(), dataDir, path.dirname(dataDir)]) {
       const badRes = await fetch(`${baseUrl}api/settings`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
